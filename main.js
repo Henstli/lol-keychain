@@ -696,11 +696,12 @@ const MINI_W = 300;
 function openMini(dock) {
   if (typeof dock === 'boolean') { db.settings.miniDocked = dock; save(); }
   if (dock !== true) riotSeen = !!riotRect; // opened by hand: stay visible until the Riot Client closes
-  if (mini && !mini.isDestroyed()) { mini.show(); mini.focus(); updateWatcher(); placeMini(); return; }
+  if (mini && !mini.isDestroyed()) { mini.show(); updateWatcher(); placeMini(); return; }
   const b = db.settings.miniBounds || {};
   mini = new BrowserWindow({
     width: MINI_W, height: b.height || 560, x: b.x, y: b.y, minWidth: 260, minHeight: 320,
-    frame: false, resizable: true, roundedCorners: false, hasShadow: false, skipTaskbar: false, alwaysOnTop: true, show: false, title: 'Alts mini',
+    // focusable false: a click on the mini window works on the first try and the Riot Client keeps focus
+    frame: false, resizable: true, roundedCorners: false, hasShadow: false, skipTaskbar: true, focusable: false, alwaysOnTop: true, show: false, title: 'Alts mini',
     backgroundColor: db.settings.theme === 'light' ? '#F4F6F9' : '#0F1115',
     icon: path.join(__dirname, process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true },
@@ -709,6 +710,8 @@ function openMini(dock) {
   mini.once('ready-to-show', () => { mini.showInactive(); placeMini(); });
   const remember = () => { if (mini && !db.settings.miniDocked && !mini.isDestroyed()) { db.settings.miniBounds = mini.getBounds(); save(); } };
   mini.on('moved', remember); mini.on('resized', remember);
+  // after typing in the search box it goes back to not taking focus
+  mini.on('blur', () => { if (mini && !mini.isDestroyed()) { mini.setFocusable(false); mini.setSkipTaskbar(true); } });
   mini.on('closed', () => { mini = null; miniOwned = '0'; updateWatcher(); });
   updateWatcher();
 }
@@ -835,6 +838,7 @@ function onRiotRect(line) {
 }
 ipcMain.handle('miniOpen', () => { openMini(); });
 ipcMain.handle('miniDock', (_, on) => { db.settings.miniDocked = !!on; save(); updateWatcher(); if (!on && mini) { const b = db.settings.miniBounds; if (b) mini.setBounds(b); mini.show(); } placeMini(); return statusObj(); });
+ipcMain.handle('miniFocus', () => { if (mini && !mini.isDestroyed()) { mini.setFocusable(true); mini.setSkipTaskbar(true); mini.focus(); } });
 ipcMain.handle('miniClose', () => { if (mini && !mini.isDestroyed()) mini.close(); });
 ipcMain.handle('openMain', () => showMain());
 

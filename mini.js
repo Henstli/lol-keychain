@@ -30,6 +30,11 @@ function toast(text) {
 }
 
 function render() {
+  const keep = $('.list') ? $('.list').scrollTop : 0;
+  draw();
+  if ($('.list')) $('.list').scrollTop = keep;
+}
+function draw() {
   const t = S.status.theme === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : (S.status.theme || 'dark');
   document.documentElement.dataset.theme = t;
   document.body.classList.toggle('docked', !!(S.status.miniDocked && S.riot));
@@ -80,6 +85,13 @@ document.addEventListener('pointerdown', (e) => {
   e.preventDefault(); e.stopPropagation();
   copyFrom(el);
 }, true);
+
+// the mini window does not take focus on a click (so every click works right away);
+// only the search box asks for focus, so you can type into it
+document.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || !e.target.closest('#q')) return;
+  ipc.invoke('miniFocus').then(() => { const i = $('#q'); if (i) i.focus(); });
+});
 
 document.addEventListener('click', async (e) => {
   const el = e.target.closest('[data-act]');
