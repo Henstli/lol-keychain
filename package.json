@@ -35,7 +35,9 @@
       "ui.js",
       "assetCache.js",
       "matchStore.js",
-      "champions.js"
+      "champions.js",
+      "champions-build.js",
+      "champions-goals.js"
     ],
     "win": {
       "target": "nsis",

@@ -56,7 +56,7 @@ function slim(p, teamKills) {
     phys: p.physicalDamageDealtToChampions, tru: p.trueDamageDealtToChampions, taken: p.totalDamageTaken,
     obj: p.damageDealtToObjectives, vis: p.visionScore, wp: p.wardsPlaced, wk: p.wardsKilled, cw: p.visionWardsBoughtInGame,
     lvl: p.champLevel, items: [p.item0, p.item1, p.item2, p.item3, p.item4, p.item5, p.item6],
-    spells: [p.summoner1Id, p.summoner2Id],
+    spells: [p.summoner1Id, p.summoner2Id], rb: p.roleBoundItem || 0,
     runes: st.length ? {
       p: st[0].style, ps: (st[0].selections || []).map(s => s.perk),
       s: st[1] && st[1].style, ss: (st[1] && st[1].selections || []).map(s => s.perk),

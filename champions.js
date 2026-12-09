@@ -1,11 +1,18 @@
-/* Alts renderer: Champions page (champion pool, Overview, Games).
+/* Alts renderer: Champions page (champion pool, Overview, Games, hero).
+   Matchups and Builds live in champions-build.js, Goals and the Add champion dialog in champions-goals.js.
    Data comes from the match history the main process keeps on disk (matchStore.js).
    Images load through alts-asset:// so they are saved on disk after the first time. */
 'use strict';
 
 const DDA = 'alts-asset://dd';
-const CH = { loaded: false, loading: false, games: [], reviews: {}, syncing: false, dd: null };
-const CHS = { champ: null, tab: 'overview', q: 'all', f: 'all', open: null, gt: 'review', idx: 0, show: 30, tl: {} };
+const CH = { loaded: false, loading: false, games: [], reviews: {}, syncing: false, dd: null, cd: {} };
+// actions from the other Champions files: data-chact="name" -> CH_ACTS.name(el, value, event)
+const CH_ACTS = {};
+// saved notes, plans, builds, goals and the pool (champions.json)
+let cdTimer = null;
+function cdSave() { clearTimeout(cdTimer); cdTimer = setTimeout(() => ipc.invoke('champDataSave', CH.cd), 400); }
+const cdChamp = (id) => { CH.cd.champs = CH.cd.champs || {}; return (CH.cd.champs[id] = CH.cd.champs[id] || {}); };
+const CHS = { champ: null, tab: 'overview', q: 'all', f: 'all', open: null, gt: 'review', idx: 0, show: 30, tl: {}, anim: false, prev: null };
 const CH_QUEUES = [['all', 'All queues'], ['Ranked Solo', 'Ranked Solo'], ['Ranked Flex', 'Ranked Flex'], ['Normal', 'Normal']];
 const TAGS_BAD = ['died to gank', 'bad wave', 'tilt', 'late back', 'bad trade', 'missed CS', 'no vision', 'bad teamfight'];
 const TAGS_GOOD = ['won lane', 'good roams', 'good wave control', 'good vision', 'clean teamfights', 'stayed calm'];
@@ -26,6 +33,7 @@ async function chLoad(force) {
   try {
     const r = await ipc.invoke('matches');
     CH.games = r.games || []; CH.reviews = r.reviews || {}; CH.syncing = !!r.syncing;
+    if (!force) CH.cd = (await ipc.invoke('champData')) || {};
     if (!CH.dd) await chLoadDD();
     CH.loaded = true;
   } finally { CH.loading = false; }
@@ -36,9 +44,9 @@ async function chLoadDD() {
   if (!ver) return;
   const get = (f) => fetch(`${DDA}/cdn/${ver}/data/en_US/${f}`).then((r) => r.json()).catch(() => null);
   const [champs, items, runes, spells] = await Promise.all([get('champion.json'), get('item.json'), get('runesReforged.json'), get('summoner.json')]);
-  const dd = { ver, champ: {}, item: {}, rune: {}, tree: {}, spell: {} };
-  if (champs) for (const c of Object.values(champs.data)) dd.champ[c.id.toLowerCase()] = { id: c.id, name: c.name };
-  if (items) for (const [id, it] of Object.entries(items.data)) dd.item[id] = { name: it.name, gold: it.gold && it.gold.total, final: !(it.into && it.into.length), boots: (it.tags || []).includes('Boots') };
+  const dd = { ver, champ: {}, item: {}, rune: {}, tree: {}, spell: {}, list: [], abil: {} };
+  if (champs) for (const c of Object.values(champs.data)) dd.champ[c.id.toLowerCase()] = { id: c.id, name: c.name, tags: c.tags || [] };
+  if (items) for (const [id, it] of Object.entries(items.data)) dd.item[id] = { id, name: it.name, gold: it.gold && it.gold.total, buy: !it.gold || it.gold.purchasable !== false, final: !(it.into && it.into.length), boots: (it.tags || []).includes('Boots'), tags: it.tags || [], depth: it.depth || 1, into: it.into || [], from: it.from || [], sr: !it.maps || it.maps['11'] !== false, store: it.inStore !== false && !it.requiredChampion && !it.requiredAlly };
   if (runes) for (const t of runes) { dd.tree[t.id] = t; for (const sl of t.slots) for (const r of sl.runes) dd.rune[r.id] = r; }
   if (spells) for (const s of Object.values(spells.data)) dd.spell[s.key] = { name: s.name, img: s.image.full };
   CH.dd = dd;
@@ -46,6 +54,7 @@ async function chLoadDD() {
 const ddId = (name) => (CH.dd && CH.dd.champ[String(name).toLowerCase()] || {}).id || name;
 const ddName = (name) => (CH.dd && CH.dd.champ[String(name).toLowerCase()] || {}).name || name;
 const verOr = () => (CH.dd && CH.dd.ver) || '15.1.1';
+const ddTags = (name) => (CH.dd && CH.dd.champ[String(name).toLowerCase()] || {}).tags || [];
 
 const champImg = (name, s = 40, r = 10) => `<img class="chimg" src="${DDA}/cdn/${verOr()}/img/champion/${ddId(name)}.png" alt="${esc(ddName(name))}" title="${esc(ddName(name))}" style="width:${s}px;height:${s}px;border-radius:${r}px" loading="lazy">`;
 const itemImg = (id, s = 30) => id ? `<img class="chitem" src="${DDA}/cdn/${verOr()}/img/item/${id}.png" alt="${esc((CH.dd && CH.dd.item[id] || {}).name || '')}" title="${esc((CH.dd && CH.dd.item[id] || {}).name || '')}" style="width:${s}px;height:${s}px" loading="lazy">` : `<span class="chempty" style="width:${s}px;height:${s}px"></span>`;
@@ -79,7 +88,11 @@ function chPool(all) {
   const by = {};
   for (const g of all) { const c = ddId(meOf(g).champ); (by[c] = by[c] || []).push(g); }
   const main = S.status.champPool && S.status.champPool.main;
-  return Object.entries(by).map(([id, gs]) => ({ id, games: gs, ...chAgg(gs), role: topRole(gs) }))
+  // the pool is what you picked; until then, the champions you play most (5+ games, at most 8)
+  let ids = CH.cd.pool;
+  if (!Array.isArray(ids)) { ids = Object.entries(by).sort((a, b) => b[1].length - a[1].length).filter(([, gs], i) => gs.length >= 5 || i === 0).slice(0, 8).map(([id]) => id); }
+  if (main && !ids.includes(main)) ids = [main, ...ids];
+  return ids.map((id) => { const gs = by[id] || []; return { id, games: gs, ...chAgg(gs), role: topRole(gs) }; })
     .sort((a, b) => (b.id === main) - (a.id === main) || b.n - a.n);
 }
 function topRole(gs) {
@@ -93,41 +106,62 @@ function championsPage() {
   if (!CH.loaded) { chLoad(); return `<div class="page">${topbar('Champions')}<div class="card-box ch-empty"><div class="ch-spin"></div>Loading your games…</div></div>`; }
   const all = chGames();
   const pool = chPool(all);
+  if (!pool.length && all.length) return `<div class="page">${topbar('Champions')}<div class="card-box ch-empty">${ic('crown', 20)}<b>Your pool is empty</b><span>Add the champions you want to track.</span><button class="btn sm" type="button" data-chact="addOpen" style="margin-top:6px">${ic('plus', 14)}Add champion</button></div></div>`;
   if (!pool.length) {
-    return `<div class="page">${topbar('Champions')}<div class="card-box ch-empty">${ic('chart', 20)}<b>No games saved yet</b><span>${CH.syncing ? 'Your match history is loading in the background. Champions appear here as games come in.' : 'Your match history loads in the background a little after the app starts. Games on Summoner’s Rift (ranked and normal) show up here.'}</span></div></div>`;
+    return `<div class="page">${topbar('Champions')}<div class="card-box ch-empty">${ic('chart', 20)}<b>No games saved yet</b><button class="btn sm" type="button" data-chact="addOpen" style="margin-top:6px">${ic('plus', 14)}Add champion</button><span>${CH.syncing ? 'Your match history is loading in the background. Champions appear here as games come in.' : 'Your match history loads in the background a little after the app starts. Games on Summoner’s Rift (ranked and normal) show up here.'}</span></div></div>`;
   }
   if (!CHS.champ || !pool.find((p) => p.id === CHS.champ)) CHS.champ = pool[0].id;
   const c = pool.find((p) => p.id === CHS.champ);
-  const body = CHS.tab === 'games' ? chGamesTab(c) : chOverview(c, pool);
+  const tabs = { overview: () => chOverview(c, pool), matchups: () => chMatchups(c), builds: () => chBuilds(c), games: () => chGamesTab(c), goals: () => chGoals(c) };
+  const body = (tabs[CHS.tab] || tabs.overview)();
   const sync = CH.syncing ? `<span class="ch-sync" title="New and older games are being saved in the background">${ic('refresh', 14)}Saving match history…</span>` : '';
-  return `<div class="page ch-page">${topbar('Champions', sync)}${chHero(c)}${body}</div>`;
+  const html = `<div class="page ch-page">${topbar('Champions', sync)}${chHero(c)}<div class="ch-body ${CHS.anim ? 'anim' : ''}">${body}</div></div>`;
+  CHS.anim = false; CHS.prev = null;
+  return html;
 }
 
 function chDots(gs) {
   return `<span class="ch-dots">${gs.slice(0, 20).reverse().map((g) => `<i class="${meOf(g).win ? 'w' : 'l'}"></i>`).join('')}</span>`;
 }
+// solo LP won or lost over the last 7 days, summed over all accounts (from the daily rank points)
+function lp7() {
+  const cut = new Date(); cut.setDate(cut.getDate() - 7); const ck = cut.toISOString().slice(0, 10);
+  let sum = 0, any = false;
+  for (const a of S.accounts) {
+    const h = (a.history || []).filter((x) => x.d >= ck).sort((x, y) => (x.d < y.d ? -1 : 1));
+    const cur = solo(a);
+    if (!h.length || !cur) continue;
+    const from = ladder(h[0]), to = ladder(cur);
+    if (from == null || to == null) continue;
+    sum += to - from; any = true;
+  }
+  return any ? sum : null;
+}
 function chHero(c) {
   const isMain = S.status.champPool && S.status.champPool.main === c.id;
   const l20 = c.games.slice(0, 20), w20 = l20.filter((g) => meOf(g).win).length;
   const big = (v, l, col) => `<div class="ch-big"><span class="ch-cap">${l}</span><b style="${col ? 'color:' + col : ''}">${v}</b></div>`;
-  return `<section class="ch-hero" style="--splash:url('${DDA}/cdn/img/champion/splash/${c.id}_0.jpg')"><div class="ch-heroin">
-    <div><div class="ch-cap ch-capl">${[isMain ? 'Main' : '', c.role, 'Patch ' + esc(String(verOr()).split('.').slice(0, 2).join('.'))].filter(Boolean).join(' · ')}</div>
+  const lp = lp7();
+  const a = CHS.anim ? 'anim' : '';
+  const prevBg = CHS.prev ? `<div class="ch-bg" style="background-image:url('${DDA}/cdn/img/champion/splash/${CHS.prev}_0.jpg')"></div>` : '';
+  return `<section class="ch-hero">${prevBg}<div class="ch-bg now ${a}" style="background-image:url('${DDA}/cdn/img/champion/splash/${c.id}_0.jpg')"></div><div class="ch-heroin">
+    <div class="ch-swap ${a}"><div class="ch-cap ch-capl">${[isMain ? 'Main' : '', c.role, 'Patch ' + esc(String(verOr()).split('.').slice(0, 2).join('.'))].filter(Boolean).join(' · ')}</div>
       <div class="ch-name">${esc(ddName(c.id))}<button class="ch-star ${isMain ? 'on' : ''}" type="button" data-chact="main" data-v="${esc(c.id)}" title="${isMain ? 'Main champion' : 'Set as main champion'}" aria-pressed="${isMain}">${ic('star', 18)}</button></div></div>
-    <div class="ch-bigs">${big(c.wr + ' %', 'Win rate', wrCol(c.wr))}${big(c.kda, 'KDA')}${big(c.csm, 'CS / min')}${big(c.n, 'Games')}</div>
-    <div class="ch-herobot"><div class="ch-tabs" role="tablist">${[['overview', 'Overview'], ['games', 'Games']].map(([v, l]) => `<button type="button" role="tab" data-chact="tab" data-v="${v}" aria-selected="${CHS.tab === v}">${l}</button>`).join('')}</div>
-      <div class="ch-last"><span class="ch-cap">Last ${l20.length} · <span style="color:#fff">${w20}W ${l20.length - w20}L</span></span>${chDots(c.games)}</div></div>
+    <div class="ch-bigs ch-swap ${a} d2">${c.n ? big(c.wr + ' %', 'Win rate', wrCol(c.wr)) + big(c.kda, 'KDA') + big(c.csm, 'CS / min') : big('—', 'Win rate') + big('—', 'KDA') + big('—', 'CS / min')}${big(c.n, 'Games')}${lp == null ? '' : big((lp > 0 ? '+' : lp < 0 ? '−' : '') + Math.abs(lp), 'LP · 7 days', lp > 0 ? 'var(--win)' : lp < 0 ? 'var(--loss)' : '')}</div>
+    <div class="ch-herobot"><div class="ch-tabs" role="tablist">${[['overview', 'Overview'], ['matchups', 'Matchups'], ['builds', 'Builds'], ['games', 'Games'], ['goals', 'Goals']].map(([v, l]) => `<button type="button" role="tab" data-chact="tab" data-v="${v}" aria-selected="${CHS.tab === v}">${l}</button>`).join('')}</div>
+      ${l20.length ? `<div class="ch-last"><span class="ch-cap">Last ${l20.length} · <span style="color:#fff">${w20}W ${l20.length - w20}L</span></span>${chDots(c.games)}</div>` : ''}</div>
   </div></section>`;
 }
 
 function chTile(p) {
   const isMain = S.status.champPool && S.status.champPool.main === p.id;
-  return `<button class="ch-tile ${p.id === CHS.champ ? 'sel' : ''}" type="button" data-chact="champ" data-v="${esc(p.id)}">
+  return `<div class="ch-tilew"><button class="ch-tile ${p.id === CHS.champ ? 'sel' : ''}" type="button" data-chact="champ" data-v="${esc(p.id)}">
     <span class="art" style="background-image:url('${DDA}/cdn/img/champion/loading/${p.id}_0.jpg')"></span>
     <span class="info"><span class="nm">${esc(ddName(p.id))}${isMain ? `<span class="ch-mainb">${ic('star', 11)}Main</span>` : ''}</span>
-    <span class="row1"><span>${p.n} games${p.role ? ' · ' + p.role : ''}</span><b style="color:${wrCol(p.wr)}">${p.wr} %</b></span>${chDots(p.games)}</span></button>`;
+    <span class="row1"><span>${p.n} games${p.role ? ' · ' + p.role : ''}</span>${p.n ? `<b style="color:${wrCol(p.wr)}">${p.wr} %</b>` : ''}</span>${chDots(p.games)}</span></button><button class="ch-tilerm" type="button" data-chact="poolRm" data-v="${esc(p.id)}" title="Remove from pool" aria-label="Remove ${esc(ddName(p.id))} from pool">${ic('x', 12)}</button></div>`;
 }
 function chOverview(c, pool) {
-  const per = 4, maxI = Math.max(0, pool.length - per);
+  const per = 4, maxI = Math.max(0, pool.length + 1 - per);
   CHS.idx = Math.min(CHS.idx, maxI);
   // matchups: lane opponent of each game
   const mu = {};
@@ -149,19 +183,20 @@ function chOverview(c, pool) {
   // most common mistake from reviews
   const tc = {}; c.games.forEach((g) => review(g).tags.filter((t) => TAGS_BAD.includes(t)).forEach((t) => { tc[t] = (tc[t] || 0) + 1; }));
   const mistake = Object.entries(tc).sort((a, b) => b[1] - a[1])[0];
-  return `<section aria-label="Champion pool"><div class="ch-sechead"><span class="ch-cap">Champion pool</span><span class="muted ch-small">${pool.length} champions played</span></div>
-    <div class="ch-pool"><div class="ch-track" style="transform:translateX(calc(${-CHS.idx} * (100% + 16px) / ${per}))">${pool.map(chTile).join('')}</div>
+  return `<section aria-label="Champion pool"><div class="ch-sechead"><span class="ch-cap">Champion pool</span><button class="ch-linkb" type="button" data-chact="addOpen">${ic('plus', 12)}Add</button></div>
+    <div class="ch-pool" id="chPool"><div class="ch-track" id="chTrack" style="transform:translateX(calc(${-CHS.idx} * (100% + 16px) / ${per}))">${pool.map(chTile).join('')}<button class="ch-addslot" type="button" data-chact="addOpen"><span class="ch-addic">${ic('plus', 16)}</span>Add champion to pool</button></div>
       <button class="ch-pnav l ${CHS.idx > 0 ? '' : 'off'}" type="button" data-chact="pool" data-v="-1" aria-label="Previous champions"><span>${chevL}</span></button>
       <button class="ch-pnav r ${CHS.idx < maxI ? '' : 'off'}" type="button" data-chact="pool" data-v="1" aria-label="Next champions"><span>${chevR}</span></button></div></section>
   <div class="ch-cols">
     <section class="card-box ch-card"><span class="ch-cap">Best matchups</span>${muList(best)}</section>
     <section class="card-box ch-card"><span class="ch-cap">Worst matchups</span>${muList(worst)}</section>
-    <section class="card-box ch-card"><span class="ch-cap">By queue</span>${qs.map(([q, a]) => `<div class="ch-lrow"><span class="nm">${q}</span><span class="muted">${a.n} games · ${a.kda} KDA</span><b style="color:${wrCol(a.wr)}">${a.wr} %</b></div>`).join('')}
-      ${mistake ? `<span class="ch-cap" style="margin-top:10px">Most common mistake</span><div class="ch-lrow"><span class="ch-tag">${esc(mistake[0])}</span><span class="muted" style="margin-left:auto">${mistake[1]}× in reviews</span></div>` : ''}</section>
+    <section class="card-box ch-card"><span class="ch-cap">Focus on</span>${chFocusHtml(c)}</section>
   </div>
   <div class="ch-cols">
-    <section class="card-box ch-card" style="flex:2 1 420px"><span class="ch-cap">Most built items</span><div class="ch-items">${topItems.map(([id, n]) => `<div class="ch-itemc">${itemImg(id, 44)}<b>${Math.round(n / c.n * 100)} %</b></div>`).join('') || '<p class="muted ch-small">No finished items yet.</p>'}</div></section>
+    <section class="card-box ch-card" style="flex:2 1 380px"><span class="ch-cap">Most built items</span><div class="ch-items">${topItems.map(([id, n]) => `<div class="ch-itemc">${itemImg(id, 44)}<b>${Math.round(n / c.n * 100)} %</b></div>`).join('') || '<p class="muted ch-small">No finished items yet.</p>'}</div></section>
     <section class="card-box ch-card" style="flex:1 1 280px"><span class="ch-cap">Keystones</span>${topKs.map(([k, gs]) => { const a = chAgg(gs); return `<div class="ch-lrow">${runeImg(k, 36)}<span class="nm">${esc((CH.dd && CH.dd.rune[k] || {}).name || '')}</span><span class="muted">${a.n} games</span><b style="color:${wrCol(a.wr)}">${a.wr} %</b></div>`; }).join('') || '<p class="muted ch-small">No runes saved yet.</p>'}</section>
+        <section class="card-box ch-card" style="flex:1 1 280px"><span class="ch-cap">By queue</span>${qs.length ? '' : '<p class="muted ch-small">No games yet.</p>'}${qs.map(([q, a]) => `<div class="ch-lrow"><span class="nm">${q}</span><span class="muted">${a.n} games · ${a.kda} KDA</span><b style="color:${wrCol(a.wr)}">${a.wr} %</b></div>`).join('')}
+      ${mistake ? `<span class="ch-cap" style="margin-top:10px">Most common mistake</span><div class="ch-lrow"><span class="ch-tag">${esc(mistake[0])}</span><span class="muted" style="margin-left:auto">${mistake[1]}× in reviews</span></div>` : ''}</section>
   </div>`;
 }
 
@@ -193,7 +228,7 @@ function chRow(g) {
       <div class="ch-gvs"><span class="muted ch-small">vs</span>${o ? `<span class="ch-opp">${champImg(o.champ, 40)}${o2 ? `<span class="ch-opp2">${champImg(o2.champ, 22, 6)}</span>` : ''}</span><span class="ch-oppn"><span>${esc(ddName(o.champ))}</span>${o2 ? `<span class="muted ch-small">+ ${esc(ddName(o2.champ))}</span>` : ''}</span>` : '<span class="muted ch-small">—</span>'}</div>
       <div class="ch-gk"><b>${p.k} / <span class="l">${p.d}</span> / ${p.a}</b><span>${kdaOf(p).toFixed(1)} KDA</span></div>
       <div class="ch-gk"><b>${p.cs}</b><span>${(p.cs / (g.dur / 60)).toFixed(1)} CS/min</span></div>
-      <div class="ch-gitems">${p.items.map((id) => itemImg(id, 28)).join('')}</div>
+      <div class="ch-gitems">${p.items.map((id) => itemImg(id, 28)).join('')}${p.rb ? `<span class="ch-rb" title="Role quest boots slot">${itemImg(p.rb, 28)}</span>` : ''}</div>
       <div class="ch-grev">${rev}</div>
       <span class="ch-chev">${chevR}</span>
     </div>${open ? chDetail(g) : ''}</div>`;
@@ -242,7 +277,7 @@ function chScore(g) {
       <span><b>${k1(p.dmg)}</b><em><s class="${mine ? 'w' : 'l'}" style="width:${Math.round(p.dmg / maxD * 100)}%"></s></em></span>
       <span><b>${p.cs}</b><i>${(p.cs / (g.dur / 60)).toFixed(1)}/m</i></span>
       <span><b>${k1(p.gold)}</b></span>
-      <span class="ch-sbi">${p.items.map((id) => itemImg(id, 24)).join('')}</span></div>`; }).join('')}</div>`; };
+      <span class="ch-sbi">${p.items.map((id) => itemImg(id, 24)).join('')}${p.rb ? `<span class="ch-rb" title="Role quest boots slot">${itemImg(p.rb, 24)}</span>` : ''}</span></div>`; }).join('')}</div>`; };
   return block(team(me.team), true) + block(team(me.team === 100 ? 200 : 100), false);
 }
 function chRunes(g) {
@@ -294,9 +329,9 @@ document.addEventListener('click', async (e) => {
   if (!el) return;
   const act = el.dataset.chact, v = el.dataset.v;
   switch (act) {
-    case 'tab': CHS.tab = v; CHS.open = null; break;
-    case 'champ': if (CHS.champ !== v) { CHS.champ = v; CHS.open = null; } break;
-    case 'pool': CHS.idx = Math.max(0, CHS.idx + Number(v)); break;
+    case 'tab': CHS.tab = v; CHS.open = null; CHS.bdel = null; break;
+    case 'champ': if (chDragged) return; if (CHS.champ !== v) { CHS.prev = CHS.champ; CHS.champ = v; CHS.open = null; CHS.anim = true; CHS.m = null; CHS.build = 0; } break;
+    case 'pool': CHS.idx = Math.max(0, CHS.idx + Number(v)); chPlace(); return;
     case 'main': { const cur = S.status.champPool || {}; const next = { ...cur, main: cur.main === v ? null : v }; S.status.champPool = await ipc.invoke('champPool', next); toast(next.main ? ddName(v) + ' is your main champion' : 'Main champion removed'); break; }
     case 'q': CHS.q = v; CHS.open = null; CHS.show = 30; break;
     case 'f': CHS.f = v; CHS.open = null; CHS.show = 30; break;
@@ -308,7 +343,7 @@ document.addEventListener('click', async (e) => {
       r.tags = r.tags.includes(v) ? r.tags.filter((t) => t !== v) : [...r.tags, v];
       CH.reviews[k] = r; ipc.invoke('review', k, r); break;
     }
-    default: return;
+    default: if (CH_ACTS[act]) { if (await CH_ACTS[act](el, v, e) === false) return; break; } return;
   }
   renderKeep();
 });
@@ -327,4 +362,79 @@ ipc.on('matches', async (m) => {
   if (!CH.loaded) return;
   if (m.done || !m.running) { await chLoad(true); return; }
   if (S.view === 'champions' && !CHS.open) renderKeep();
+});
+
+// ---------- Focus on: tips worked out from your last 20 games on this champion, by role ----------
+const FOCUS_TAG = {
+  'died to gank': ['You keep dying to ganks', 'Ward the river before the enemy jungler can arrive, and play closer to your tower when they go missing.'],
+  'bad wave': ['Your waves cost you', 'Push before you back, and freeze when you are ahead instead of shoving into an unwarded lane.'],
+  'tilt': ['Tilt shows up in your reviews', 'After two losses in a row, take a short break before the next game.'],
+  'late back': ['You back too late', 'Back right after a push or a kill, not when you are already low on health and mana.'],
+  'bad trade': ['Your trades go wrong', 'Trade when the enemy uses a key spell or goes for CS, not when their abilities are up.'],
+  'missed CS': ['You miss CS', 'Last-hit practice in the tool for 5 minutes before ranked helps more than you think.'],
+  'no vision': ['You play without vision', 'Buy a control ward on every back and place it where the jungler enters your lane.'],
+  'bad teamfight': ['Teamfights go wrong', 'Stay next to your team and wait for the enemy to use their engage before you go in.'],
+};
+function chFocus(c) {
+  const gs = c.games.slice(0, 20);
+  if (gs.length < 5) return [];
+  const role = (gs.map((g) => meOf(g).pos).sort((a, b) => gs.filter((g) => meOf(g).pos === b).length - gs.filter((g) => meOf(g).pos === a).length)[0]) || 'MIDDLE';
+  const avg = (f) => gs.reduce((s, g) => s + f(g), 0) / gs.length;
+  const deaths = avg((g) => meOf(g).d), csm = avg((g) => meOf(g).cs / (g.dur / 60)), vpm = avg((g) => meOf(g).vis / (g.dur / 60));
+  const kp = avg((g) => (meOf(g).k + meOf(g).a) / Math.max(1, meOf(g).teamK)) * 100;
+  const share = avg((g) => meOf(g).dmg / Math.max(1, g.players.filter((p) => p.team === meOf(g).team).reduce((s, p) => s + p.dmg, 0))) * 100;
+  const tls = gs.map((g) => g.tl).filter((t) => t && t.g10 != null);
+  const out = [];
+  const csT = { TOP: 7, MIDDLE: 7.5, BOTTOM: 8, JUNGLE: 5.5 }[role];
+  const vT = { UTILITY: 1.8, JUNGLE: 1.0 }[role] || 0.7;
+  const kpT = role === 'UTILITY' || role === 'JUNGLE' ? 55 : 45;
+  if (deaths > (role === 'UTILITY' ? 7 : 6)) out.push({ s: deaths - 6, t: 'You die too often', d: `${deaths.toFixed(1)} deaths per game in your last ${gs.length}. Each death gives the enemy gold and time.`, goal: { type: 'Per game', metric: 'Deaths', target: 5, scope: 'Ranked' } });
+  if (csT && csm < csT) out.push({ s: (csT - csm) * 2, t: 'Farm more', d: `${csm.toFixed(1)} CS per minute. Aim for ${csT} and catch side waves between fights.`, goal: { type: 'Average', metric: 'CS / min', target: csT, scope: 'Ranked' } });
+  if (vpm < vT) { const target = Math.round(vT * 30); out.push({ s: (vT - vpm) * 5, t: 'Place more wards', d: `${(vpm * 30).toFixed(0)} vision score in a 30 minute game. ${role === 'UTILITY' ? 'As support, vision is your main job.' : 'Use your trinket every time it is ready.'}`, goal: { type: 'Per game', metric: 'Vision score', target, scope: 'Ranked' } }); }
+  if (kp < kpT) out.push({ s: (kpT - kp) / 5, t: 'Join more fights', d: `You take part in ${Math.round(kp)} % of your team’s kills. ${role === 'JUNGLE' || role === 'UTILITY' ? 'Look for plays with your lanes.' : 'Move with your team after you push your wave.'}`, goal: { type: 'Average', metric: 'Kill participation', target: kpT, scope: 'Ranked' } });
+  if (role !== 'UTILITY' && role !== 'JUNGLE' && share < 20) out.push({ s: (20 - share) / 4, t: 'Deal more damage', d: `${Math.round(share)} % of your team’s damage. Look for more trades and stay in fights longer.`, goal: { type: 'Average', metric: 'Damage', target: 20, scope: 'Ranked' } });
+  if (tls.length >= 5) { const g10 = tls.reduce((s, t) => s + t.g10, 0) / tls.length; if (g10 < -150) out.push({ s: -g10 / 150, t: 'You fall behind in lane', d: `${Math.round(g10)} gold behind your lane opponent at 10 minutes on average.`, goal: { type: 'Average', metric: 'Gold @10', target: 0, scope: 'Ranked' } }); }
+  const tc = {}; gs.forEach((g) => review(g).tags.filter((t) => TAGS_BAD.includes(t)).forEach((t) => { tc[t] = (tc[t] || 0) + 1; }));
+  const top = Object.entries(tc).sort((a, b) => b[1] - a[1])[0];
+  if (top && top[1] >= 3 && FOCUS_TAG[top[0]]) out.push({ s: top[1], t: FOCUS_TAG[top[0]][0], d: `${top[1]} of your last ${gs.length} games. ${FOCUS_TAG[top[0]][1]}` });
+  return out.sort((a, b) => b.s - a.s);
+}
+function chFocusHtml(c) {
+  const f = chFocus(c).slice(0, 2);
+  if (!f.length) return `<p class="muted ch-small" style="margin:0">${c.games.length < 5 ? 'Play at least 5 games to get tips.' : 'Nothing stands out in your last games. Keep it up.'}</p>`;
+  return f.map((x) => `<div class="ch-focus"><b>${esc(x.t)}</b><span>${esc(x.d)}</span></div>`).join('');
+}
+
+// ---------- pool: arrows, dragging, and moving without a full redraw ----------
+let chDragged = false, chDrag = null;
+function chPlace() {
+  const t = document.getElementById('chTrack'); if (!t) { renderKeep(); return; }
+  const n = t.children.length, maxI = Math.max(0, n - 4);
+  CHS.idx = Math.min(Math.max(0, CHS.idx), maxI);
+  t.style.transition = ''; t.style.transform = `translateX(calc(${-CHS.idx} * (100% + 16px) / 4))`;
+  const l = document.querySelector('.ch-pnav.l'), r = document.querySelector('.ch-pnav.r');
+  if (l) l.classList.toggle('off', CHS.idx <= 0); if (r) r.classList.toggle('off', CHS.idx >= maxI);
+}
+document.addEventListener('mousedown', (e) => {
+  const p = e.target.closest && e.target.closest('#chPool');
+  if (!p || e.button !== 0 || e.target.closest('.ch-pnav')) return;
+  const t = document.getElementById('chTrack'); const first = t.firstElementChild;
+  chDrag = { x: e.clientX, step: first ? first.getBoundingClientRect().width + 16 : 300, start: CHS.idx, moved: false, t };
+});
+document.addEventListener('mousemove', (e) => {
+  if (!chDrag) return;
+  const dx = e.clientX - chDrag.x;
+  if (Math.abs(dx) > 5) chDrag.moved = true;
+  if (!chDrag.moved) return;
+  chDrag.t.style.transition = 'none';
+  chDrag.t.style.transform = `translateX(${-chDrag.start * chDrag.step + dx}px)`;
+});
+document.addEventListener('mouseup', (e) => {
+  if (!chDrag) return;
+  const d = chDrag; chDrag = null;
+  if (!d.moved) return;
+  chDragged = true; setTimeout(() => { chDragged = false; }, 50);
+  CHS.idx = d.start - Math.round((e.clientX - d.x) / d.step);
+  d.t.style.transition = '';
+  chPlace();
 });

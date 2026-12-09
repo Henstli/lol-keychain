@@ -286,6 +286,10 @@ ipcMain.handle('setMatchStore', (_, m) => {
   return statusObj();
 });
 ipcMain.handle('champPool', (_, pool) => { db.settings.champPool = pool; save(); return pool; });
+// notes, game plans, builds and goals from the Champions page, in their own file
+const champFile = () => path.join(app.getPath('userData'), 'champions.json');
+ipcMain.handle('champData', () => { try { return JSON.parse(fs.readFileSync(champFile(), 'utf8')); } catch { return {}; } });
+ipcMain.handle('champDataSave', (_, d) => { const tmp = champFile() + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(d)); fs.renameSync(tmp, champFile()); return true; });
 
 const fmt = e => (e ? { tier: e.tier, rank: e.rank, lp: e.leaguePoints, w: e.wins, l: e.losses } : null);
 let ddVer = null, ddAt = 0;

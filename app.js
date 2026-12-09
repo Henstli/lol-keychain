@@ -202,17 +202,15 @@ function render() {
 }
 
 function sidebar() {
-  const goals = S.accounts.filter((a) => a.goal).length;
   const item = (v, icon, label, count) => `<button class="navitem" type="button" data-act="view" data-v="${v}" ${S.view === v ? 'aria-current="page"' : ''}>${ic(icon)}<span class="lbl">${label}</span>${count !== '' ? `<span class="count">${count}</span>` : ''}</button>`;
   return `<nav class="side" aria-label="Main">
     <div class="brand"><div class="mark">${ic('key', 15)}</div><span>Alts Keychain</span></div>
     ${item('accounts', 'grid', 'Accounts', S.accounts.length)}
     ${item('champions', 'crown', 'Champions', '')}
     ${item('groups', 'folder', 'Groups', S.groups.length || '')}
-    ${item('goals', 'target', 'Goals', goals || '')}
     ${item('stats', 'line', 'Stats', '')}
-    ${item('settings', 'cog', 'Settings', '')}
     ${S.status.vault ? `<div class="vaultbox"><div><b>Vault unlocked</b>${S.status.lockMinutes ? 'Locks after ' + S.status.lockMinutes + ' min idle' : 'Never locks by itself'}</div><button class="btn sm" type="button" data-act="lockNow">${ic('lock', 14)}Lock now</button></div>` : `<div class="vaultbox"><div><b>Vault is off</b>Logins are stored as plain text</div><button class="btn sm" type="button" data-act="view" data-v="settings" data-scat="security">Turn on</button></div>`}
+    <div class="side-bottom">${item('settings', 'cog', 'Settings', '')}</div>
     <div class="version">Version ${esc(S.status.version)}</div>
   </nav>`;
 }
@@ -435,7 +433,7 @@ function modal() {
   if (m.type === 'whatsnew') {
     const list = (label, cls, items) => `<div><span class="pill ${cls}">${label}</span><ul style="margin:8px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:6px;line-height:1.45">${items.map((i) => `<li>${i}</li>`).join('')}</ul></div>`;
     return scrim + `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="wn-h"><div class="mhead"><h2 id="wn-h">What’s new in ${esc(S.status.version)}</h2></div><div class="mbody">
-      ${list('New', 'good', ['Champions page: your champion pool, best and worst matchups, every game with scoreboard, runes, stats and your own review', 'Match history is saved on your computer, so your stats stay complete (Full or Compact in Settings, Data and refresh)', 'Champion, item and rune images are saved on disk and load instantly', 'New name and look: Alts Keychain', 'Last 5 games on every card and in the details, games per day on the Stats page', 'Mini window that opens next to the Riot Client and closes with it', 'Main account that always stays at the top of the mini window', 'Icon next to the clock: copy logins from there, the app keeps running when you close the window', 'Unlock with Windows Hello (fingerprint, face or PIN)', 'Updates install by themselves', 'Invite codes: no Riot API key needed'])}
+      ${list('New', 'good', ['Champions page: your champion pool with a main champion, Focus on tips, matchups with your own game plan and build, builds with runes, items and skill order, every game with scoreboard, runes, stats and your review, and goals per champion', 'Match history is saved on your computer, so your stats stay complete (Full or Compact in Settings, Data and refresh)', 'Champion, item and rune images are saved on disk and load instantly', 'New name and look: Alts Keychain', 'Last 5 games on every card and in the details, games per day on the Stats page', 'Mini window that opens next to the Riot Client and closes with it', 'Main account that always stays at the top of the mini window', 'Icon next to the clock: copy logins from there, the app keeps running when you close the window', 'Unlock with Windows Hello (fingerprint, face or PIN)', 'Updates install by themselves', 'Invite codes: no Riot API key needed'])}
       ${list('Improved', 'warn', ['Drag account cards to arrange them, your order is remembered', 'Groups: drag accounts into groups, one account can be in several', 'Cleaner goal cards', 'New dropdowns and calendar', 'Refreshing is much faster and cards update one by one', 'Starts with Windows quietly next to the clock'])}
     </div><div class="mfoot"><button class="btn primary" type="button" data-act="closeWhatsNew" style="margin-left:auto">Got it</button></div></div>`;
   }
