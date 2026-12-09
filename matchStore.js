@@ -27,6 +27,8 @@ function init(userData) {
   idx.skip = idx.skip || {};     // match ids that are not Summoner's Rift (never fetched again)
   idx.acc = idx.acc || {};       // accountId -> { newest, oldest, backDone }
   idx.reviews = idx.reviews || {}; // "<matchId>:<accountId>" -> { tags, note }
+  // 2.2.0–2.2.3 wrongly skipped games whose data came back shortened (no map, no start time): try them again
+  for (const k of Object.keys(idx.skip)) if (idx.skip[k] === 1) delete idx.skip[k];
 }
 
 function flush() {
@@ -72,6 +74,8 @@ function add(match, accId, puuid, mode) {
   const info = match && match.info;
   const id = match && match.metadata && match.metadata.matchId;
   if (!info || !id) return false;
+  // shortened data (for example from an older Alts server): not saved and not skipped, so it can be tried again later
+  if (info.mapId === undefined || !Array.isArray(info.participants) || !info.participants.some(p => p.item0 !== undefined)) { const e = new Error('The connection sends shortened game data'); e.kind = 'short'; throw e; }
   if (!SR_QUEUES[info.queueId] || info.mapId !== 11) { idx.skip[id] = info.gameStartTimestamp || info.gameCreation || 1; touch(); return false; }
   const me = info.participants.find(p => p.puuid === puuid);
   if (!me) return false;

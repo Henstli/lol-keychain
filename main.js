@@ -173,7 +173,7 @@ async function fetchMatches(a) {
   for (const id of last) {
     if (known[id]) { games.push(known[id]); continue; }
     const m = await riot(base + id);
-    try { if (!store.has(id, a.id)) store.add(m, a.id, puuid, db.settings.matchStore === 'compact' ? 'compact' : 'full'); } catch {}
+    try { if (!store.has(id, a.id)) store.add(m, a.id, puuid, db.settings.matchStore === 'compact' ? 'compact' : 'full'); } catch {} // shortened data is simply not saved
     const p = m && m.info && (m.info.participants || []).find(x => x.puuid === puuid);
     if (!p) continue;
     games.push({
@@ -281,9 +281,12 @@ async function syncJob() {
         try { await syncAccount(a, phase === 'recent'); }
         catch (e) {
           // remembered and shown on the Champions page, and written to matches/sync-log.txt
-          syncStats.err = (e.message || 'Error') + (e.status ? ' (' + e.status + ')' : ''); syncStats.errAt = Date.now();
+          syncStats.err = e.kind === 'short'
+            ? (db.settings.mode === 'server' ? 'The Alts server sends only short game data, so games cannot be saved through the invite code yet. If you have your own Riot API key, switch to it in Settings, Riot data.' : 'Riot sent shortened game data.')
+            : (e.message || 'Error') + (e.status ? ' (' + e.status + ')' : '');
+          syncStats.errAt = Date.now();
           syncLog(`${a.riotId}: ${syncStats.err}`);
-          if (['offline', 'invite'].includes(e.kind)) break outer;
+          if (['offline', 'invite', 'short'].includes(e.kind)) break outer;
         }
         store.flush();
       }

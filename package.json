@@ -1,6 +1,6 @@
 {
   "name": "lol-manager",
-  "version": "2.2.3",
+  "version": "2.2.4",
   "description": "Alts, a local manager for League of Legends accounts",
   "author": "Alts",
   "main": "main.js",
