@@ -186,38 +186,59 @@ function loadAbil(id) {
 const abil = (k, s = 28) => { const a = ABIL[CHS.champ]; const i = 'QWER'.indexOf(k); return Array.isArray(a) ? `<img src="${DDA}/cdn/${verOr()}/img/spell/${a[i]}" alt="${k}" style="width:${s}px;height:${s}px;border-radius:6px;display:block">` : `<span class="chempty" style="width:${s}px;height:${s}px"></span>`; };
 function maxOrder(o) {
   const done = {}, cnt = { Q: 0, W: 0, E: 0 };
-  [...o].forEach((k, i) => { if (cnt[k] !== undefined) { cnt[k]++; if (cnt[k] === 5 && done[k] === undefined) done[k] = i; } });
+  [...o].forEach((k, i) => { if (cnt[k] !== undefined) { cnt[k]++; if (cnt[k] === 5 && done[k] === undefined) done[k] = i; } }); // empty levels ("-") are skipped
   return ['Q', 'W', 'E'].sort((a, b) => (done[a] ?? 99 + (5 - cnt[a])) - (done[b] ?? 99 + (5 - cnt[b])));
 }
 let skEdit = false;
+// Checks a skill order the way the game does. Returns the problems and the levels that cause them.
+// Q, W and E: at most 5 points, and point n needs champion level 2n-1 (1, 3, 5, 7, 9).
+// R: one point at 6, a second at 11, a third at 16, never earlier.
+function skillIssues(o) {
+  const bad = new Set(), msgs = [], cnt = { Q: 0, W: 0, E: 0, R: 0 };
+  [...o].forEach((k, i) => {
+    const lvl = i + 1;
+    if (!cnt.hasOwnProperty(k)) { bad.add(i); msgs.push(`Level ${lvl} has no skill`); return; }
+    cnt[k]++;
+    if (k === 'R') {
+      const allowed = lvl >= 16 ? 3 : lvl >= 11 ? 2 : lvl >= 6 ? 1 : 0;
+      if (cnt.R > allowed) { bad.add(i); msgs.push(lvl < 6 ? `R can't be leveled before level 6` : `R point ${cnt.R} needs level ${[6, 11, 16][cnt.R - 1] || 16}`); }
+    } else if (cnt[k] > 5) { bad.add(i); msgs.push(`${k} has more than 5 points`); }
+    else if (lvl < 2 * cnt[k] - 1) { bad.add(i); msgs.push(`${k} point ${cnt[k]} needs level ${2 * cnt[k] - 1}`); }
+  });
+  return { bad, msgs: [...new Set(msgs)] };
+}
 function skillsBlock(c, b) {
   const o = b.skills || DEF_SKILLS;
-  const grid = 'QWER'.split('').map((k) => `<div class="ch-skrow"><span class="ch-skk ${k === 'R' ? 'r' : ''}">${k}</span>${[...o].map((x, i) => `<span class="ch-sk ${x === k ? (k === 'R' ? 'r' : 'on') : ''} ${skEdit ? 'ed' : ''}" ${skEdit ? `data-chact="sk" data-v="${k}:${i}"` : ''}>${x === k ? i + 1 : ''}</span>`).join('')}</div>`).join('');
+  const iss = skillIssues(o);
+  const grid = 'QWER'.split('').map((k) => `<div class="ch-skrow"><span class="ch-skk ${k === 'R' ? 'r' : ''}">${k}</span>${[...o].map((x, i) => `<span class="ch-sk ${x === k ? (k === 'R' ? 'r' : 'on') : ''} ${x === k && iss.bad.has(i) ? 'bad' : ''} ${skEdit ? 'ed' : ''}" ${skEdit ? `data-chact="sk" data-v="${k}:${i}" title="Level ${i + 1}: ${x === k ? 'click to clear' : k}"` : ''}>${x === k ? i + 1 : ''}</span>`).join('')}</div>`).join('');
   const mo = maxOrder(o).map((k) => `<span class="ch-mo">${abil(k)}<b>${k}</b></span>`).join('<span class="muted">›</span>');
   const btn = skEdit ? '<button class="ch-custb" type="button" data-chact="skDone" style="color:var(--text)">Done</button>' : `<button class="ch-custb" type="button" data-chact="skEdit">${editIc}Customize</button>`;
+  const help = iss.msgs.length ? `<span class="ch-skerr">${ic('alert', 14)}${esc(iss.msgs.slice(0, 2).join(' · '))}</span>` : `<span class="muted ch-small">Click a square to put that level’s point there. Click it again to clear the level.</span>`;
   return `<div class="ch-bbox ${skEdit ? 'editing' : ''}" style="gap:14px">${btn}<div class="ch-hrow"><span class="ch-cap">Skill order</span><span class="ch-src">${b.custom && b.skills ? 'Custom' : b.autoSkills ? 'From your games' : 'Default'}</span></div>
     <div class="ch-skwrap"><div class="ch-skgrid">${grid}</div><div class="ch-mos" title="The order you max your skills, worked out from the grid">${mo}</div></div>
-    ${skEdit ? '<div class="ch-sechead" style="margin:0"><span class="muted ch-small">Click a square to level that skill at that level.</span><button class="ch-resetb" type="button" data-chact="skReset">Reset to default</button></div>' : ''}</div>`;
+    ${skEdit ? `<div class="ch-sechead" style="margin:0">${help}<button class="ch-resetb" type="button" data-chact="skReset">Reset to default</button></div>` : iss.msgs.length ? help : ''}</div>`;
 }
 function setSkills(fn) {
   const c = curC(), list = buildList(c), b = list[CHS.build], r = buildRef(c, CHS.build);
   if (!b || !r) return;
   const cur = r.get() || stripStats(b);
-  cur.skills = fn(cur.skills || DEF_SKILLS);
+  cur.skills = fn(cur.skills || b.skills || DEF_SKILLS);
   r.set(cur); cdSave();
 }
 CH_ACTS.skEdit = () => { skEdit = true; };
-CH_ACTS.skDone = () => { skEdit = false; };
+CH_ACTS.skDone = () => {
+  const b = buildList(curC())[CHS.build];
+  const iss = skillIssues((b && b.skills) || DEF_SKILLS);
+  if (iss.msgs.length) { toast('Fix the red squares first: ' + iss.msgs[0]); return false; }
+  skEdit = false;
+};
 CH_ACTS.skReset = () => setSkills(() => null);
+// one click changes only that level: no points move anywhere else
 CH_ACTS.sk = (el, v) => setSkills((o) => {
-  const [k, i] = [v.split(':')[0], Number(v.split(':')[1])];
-  const arr = [...o], old = arr[i];
-  if (old === k) return o;
-  const max = k === 'R' ? 3 : 5, have = arr.filter((x) => x === k).length;
-  if (k === 'R' && ![5, 10, 15].includes(i)) { toast('R can only be leveled at 6, 11 and 16'); return o; }
-  arr[i] = k;
-  // too many points in this skill: give the extra one back to the skill that was here
-  if (have + 1 > max) { const j = arr.findIndex((x, jj) => x === k && jj !== i && (k !== 'R' || true)); if (j >= 0) arr[j] = old; }
+  const k = v.split(':')[0], i = Number(v.split(':')[1]);
+  const arr = [...o];
+  if (k === 'R' && i < 5) { toast('R can’t be leveled before level 6'); return o; }
+  arr[i] = arr[i] === k ? '-' : k;
   return arr.join('');
 });
 const stripStats = (b) => ({ name: b.name || '', key: b.key, prim: b.prim, ps: b.ps, sec: b.sec, ss: b.ss, sh: b.sh, spells: b.spells, start: b.start, core: b.core, situ: b.situ, skills: b.skills || null });
