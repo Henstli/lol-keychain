@@ -63,7 +63,7 @@ nav.side { width: 220px; flex: none; position: sticky; top: 0; height: 100vh; pa
 .vaultbox { margin-top: auto; padding: 12px; border-radius: 10px; background: var(--surface2); font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 8px; }
 .vaultbox b { color: var(--text); font-weight: 600; display: block; }
 /* the same space above and below the version line */
-.side-bottom { margin-top: 8px; }
+.side-bottom { margin-top: 8px; display: flex; flex-direction: column; }
 .version { padding: 10px 10px 0; margin-bottom: -8px; font-size: 12px; line-height: 16px; color: var(--muted); }
 main { flex: 1; min-width: 0; padding: 26px 40px 0; display: flex; flex-direction: column; gap: 22px; }
 .page { display: flex; flex-direction: column; gap: 22px; flex: 1; }
@@ -808,3 +808,9 @@ b.w { color: var(--win); } b.l, span.l { color: var(--loss); }
 .ch-mi.on, .ch-bitem.on { background: var(--active); }
 [data-theme="light"] .ch-pnav.r, [data-theme="light"] .ch-pnav.l { color: var(--text); }
 .ch-glp { width: 64px; flex: none; text-align: right; font-size: 14px; font-weight: 600; color: var(--muted); }
+
+.ch-syncbar { display: flex; align-items: center; gap: 14px; padding: 14px 18px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); text-align: left; width: 100%; }
+.ch-syncbar .t { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; } .ch-syncbar .t b { font-size: 14px; color: var(--text); } .ch-syncbar .t span { font-size: 12px; color: var(--muted); }
+.ch-syncp { width: 160px; height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; flex: none; } .ch-syncp i { display: block; height: 100%; background: var(--accent); border-radius: 3px; transition: width .4s; }
+.ch-spin.sm { width: 18px; height: 18px; flex: none; }
+.ch-empty .ch-syncbar { margin: 6px 0; max-width: 640px; }
