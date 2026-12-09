@@ -209,15 +209,15 @@ function chOverview(c, pool) {
     <div class="ch-pool" id="chPool"><div class="ch-track" id="chTrack" style="transform:translateX(calc(${-CHS.idx} * (100% + 16px) / ${per}))">${pool.map(chTile).join('')}<button class="ch-addslot" type="button" data-chact="addOpen"><span class="ch-addic">${ic('plus', 16)}</span>Add champion to pool</button></div>
       <button class="ch-pnav l ${CHS.idx > 0 ? '' : 'off'}" type="button" data-chact="pool" data-v="-1" aria-label="Previous champions"><span>${chevL}</span></button>
       <button class="ch-pnav r ${CHS.idx < maxI ? '' : 'off'}" type="button" data-chact="pool" data-v="1" aria-label="Next champions"><span>${chevR}</span></button></div></section>
-  <div class="ch-cols">
+  <div class="ch-cols ch-grid3">
     <section class="card-box ch-card"><span class="ch-cap">Best matchups</span>${muList(best)}</section>
     <section class="card-box ch-card"><span class="ch-cap">Worst matchups</span>${muList(worst)}</section>
     <section class="card-box ch-card"><span class="ch-cap">Focus on</span>${chFocusHtml(c)}</section>
   </div>
-  <div class="ch-cols">
-    <section class="card-box ch-card" style="flex:2 1 380px"><span class="ch-cap">Most built items</span><div class="ch-items">${topItems.map(([id, n]) => `<div class="ch-itemc">${itemImg(id, 44)}<b>${Math.round(n / c.n * 100)} %</b></div>`).join('') || '<p class="muted ch-small">No finished items yet.</p>'}</div></section>
-    <section class="card-box ch-card" style="flex:1 1 280px"><span class="ch-cap">Keystones</span>${topKs.map(([k, gs]) => { const a = chAgg(gs); return `<div class="ch-lrow">${runeImg(k, 36)}<span class="nm">${esc((CH.dd && CH.dd.rune[k] || {}).name || '')}</span><span class="muted">${a.n} games</span><b style="color:${wrCol(a.wr)}">${a.wr} %</b></div>`; }).join('') || '<p class="muted ch-small">No runes saved yet.</p>'}</section>
-        <section class="card-box ch-card" style="flex:1 1 280px"><span class="ch-cap">By queue</span>${qs.length ? '' : '<p class="muted ch-small">No games yet.</p>'}${qs.map(([q, a]) => `<div class="ch-lrow"><span class="nm">${q}</span><span class="muted">${a.n} games · ${a.kda} KDA</span><b style="color:${wrCol(a.wr)}">${a.wr} %</b></div>`).join('')}
+  <div class="ch-cols ch-grid3">
+    <section class="card-box ch-card"><span class="ch-cap">Most built items</span><div class="ch-items">${topItems.map(([id, n]) => `<div class="ch-itemc">${itemImg(id, 40)}<b>${Math.round(n / c.n * 100)} %</b></div>`).join('') || '<p class="muted ch-small">No finished items yet.</p>'}</div></section>
+    <section class="card-box ch-card"><span class="ch-cap">Keystones</span>${topKs.map(([k, gs]) => { const a = chAgg(gs); return `<div class="ch-lrow">${runeImg(k, 36)}<span class="nm">${esc((CH.dd && CH.dd.rune[k] || {}).name || '')}</span><span class="muted">${a.n} games</span><b style="color:${wrCol(a.wr)}">${a.wr} %</b></div>`; }).join('') || '<p class="muted ch-small">No runes saved yet.</p>'}</section>
+        <section class="card-box ch-card"><span class="ch-cap">By queue</span>${qs.length ? '' : '<p class="muted ch-small">No games yet.</p>'}${qs.map(([q, a]) => `<div class="ch-lrow"><span class="nm">${q}</span><span class="muted">${a.n} games · ${a.kda} KDA</span><b style="color:${wrCol(a.wr)}">${a.wr} %</b></div>`).join('')}
       ${mistake ? `<span class="ch-cap" style="margin-top:10px">Most common mistake</span><div class="ch-lrow"><span class="ch-tag">${esc(mistake[0])}</span><span class="muted" style="margin-left:auto">${mistake[1]}× in reviews</span></div>` : ''}</section>
   </div>`;
 }
