@@ -434,7 +434,7 @@ function modal() {
     const list = (label, cls, items) => `<div><span class="pill ${cls}">${label}</span><ul style="margin:8px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:6px;line-height:1.45">${items.map((i) => `<li>${i}</li>`).join('')}</ul></div>`;
     return scrim + `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="wn-h"><div class="mhead"><h2 id="wn-h">What’s new in ${esc(S.status.version)}</h2></div><div class="mbody">
       ${list('New', 'good', ['Champions page, right under Accounts: your champion pool, a main champion and Focus on tips', 'Matchups: your own game plan and build against every lane opponent', 'Builds: runes, items and skill order from your games, or make your own', 'Games: every game with scoreboard, runes, stats, LP and your own review', 'Goals for each champion: average, per game and rank goals', 'Ranks refresh by themselves after each game'])}
-      ${list('Improved', 'warn', ['Match history is saved on your computer, so your stats stay complete (Full or Compact in Settings, Data and refresh)', 'Champion, item and rune images are saved on disk and load instantly', 'Settings moved to the bottom of the menu'])}
+      ${list('Improved', 'warn', ['Match history is saved on your computer, so your stats stay complete (Full or Compact in Settings, Data and refresh)', 'Champion, item and rune images are saved on disk and load instantly', 'Settings moved to the bottom of the menu', 'You can see how saving your match history is going, and the recent games of every account come first'])}
     </div><div class="mfoot"><button class="btn primary" type="button" data-act="closeWhatsNew" style="margin-left:auto">Got it</button></div></div>`;
   }
   return '';

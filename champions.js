@@ -32,7 +32,7 @@ async function chLoad(force) {
   CH.loading = true;
   try {
     const r = await ipc.invoke('matches');
-    CH.games = r.games || []; CH.reviews = r.reviews || {}; CH.syncing = !!r.syncing;
+    CH.games = r.games || []; CH.reviews = r.reviews || {}; CH.syncing = !!r.syncing; CH.sync = r.sync || null;
     if (!force) CH.cd = (await ipc.invoke('champData')) || {};
     if (!CH.dd) await chLoadDD();
     CH.loaded = true;
@@ -109,6 +109,15 @@ function topRole(gs) {
   return top ? POS[top[0]] || '' : '';
 }
 
+// ---------- sync progress, shown while games are being saved ----------
+function chSyncBar() {
+  const s = CH.sync;
+  if (!CH.syncing || !s) return '';
+  const what = s.phase === 'older' ? 'Older games and game details' : 'Recent games of every account';
+  const pct = s.n ? Math.round(((s.phase === 'older' ? s.n : 0) + Math.max(0, s.i - 1)) / (s.n * 2) * 100) : 0;
+  return `<div class="ch-syncbar" role="status"><span class="ch-spin sm"></span><div class="t"><b>Saving your match history</b><span>${what} · account ${s.i} of ${s.n}${s.name && !streamer() ? ' (' + esc(s.name) + ')' : ''} · ${s.done} new ${s.done === 1 ? 'game' : 'games'} saved, ${s.total} in total</span></div><div class="ch-syncp"><i style="width:${pct}%"></i></div></div>`;
+}
+
 // ---------- page ----------
 function championsPage() {
   if (!CH.loaded) { chLoad(); return `<div class="page">${topbar('Champions')}<div class="card-box ch-empty"><div class="ch-spin"></div>Loading your games…</div></div>`; }
@@ -116,14 +125,14 @@ function championsPage() {
   const pool = chPool(all);
   if (!pool.length && all.length) return `<div class="page">${topbar('Champions')}<div class="card-box ch-empty">${ic('crown', 20)}<b>Your pool is empty</b><span>Add the champions you want to track.</span><button class="btn sm" type="button" data-chact="addOpen" style="margin-top:6px">${ic('plus', 14)}Add champion</button></div></div>`;
   if (!pool.length) {
-    return `<div class="page">${topbar('Champions')}<div class="card-box ch-empty">${ic('chart', 20)}<b>No games saved yet</b><button class="btn sm" type="button" data-chact="addOpen" style="margin-top:6px">${ic('plus', 14)}Add champion</button><span>${CH.syncing ? 'Your match history is loading in the background. Champions appear here as games come in.' : 'Your match history loads in the background a little after the app starts. Games on Summoner’s Rift (ranked and normal) show up here.'}</span></div></div>`;
+    return `<div class="page">${topbar('Champions')}<div class="card-box ch-empty">${ic('chart', 20)}<b>No games saved yet</b><button class="btn sm" type="button" data-chact="addOpen" style="margin-top:6px">${ic('plus', 14)}Add champion</button>${chSyncBar()}<span>${CH.syncing ? 'Champions appear here as games come in.' : 'Your match history loads in the background a little after the app starts. Games on Summoner’s Rift (ranked and normal) show up here.'}</span></div></div>`;
   }
   if (!CHS.champ || !pool.find((p) => p.id === CHS.champ)) CHS.champ = pool[0].id;
   const c = pool.find((p) => p.id === CHS.champ);
   const tabs = { overview: () => chOverview(c, pool), matchups: () => chMatchups(c), builds: () => chBuilds(c), games: () => chGamesTab(c), goals: () => chGoals(c) };
-  const body = (tabs[CHS.tab] || tabs.overview)();
-  const sync = CH.syncing ? `<span class="ch-sync" title="New and older games are being saved in the background">${ic('refresh', 14)}Saving match history…</span>` : '';
-  const html = `<div class="page ch-page">${topbar('Champions', sync)}${chHero(c)}<div class="ch-body ${CHS.anim ? 'anim' : ''}">${body}</div></div>`;
+  const body = (!c.n && CH.syncing ? `<div class="card-box ch-empty" style="padding:28px"><b>No games on ${esc(ddName(c.id))} yet</b><span>Your games are still being saved. They show up here as soon as one with ${esc(ddName(c.id))} comes in.</span></div>` : '') + (tabs[CHS.tab] || tabs.overview)();
+  const sync = '';
+  const html = `<div class="page ch-page">${topbar('Champions', sync)}${chSyncBar()}${chHero(c)}<div class="ch-body ${CHS.anim ? 'anim' : ''}">${body}</div></div>`;
   CHS.anim = false; CHS.prev = null;
   return html;
 }
@@ -367,11 +376,16 @@ document.addEventListener('input', (e) => {
   clearTimeout(chNoteTimer); chNoteTimer = setTimeout(() => ipc.invoke('review', k, r), 400);
 });
 // new games saved in the background
+let chReloadAt = 0, chReloadTimer = null;
 ipc.on('matches', async (m) => {
-  CH.syncing = !!m.running;
+  CH.syncing = !!m.running; CH.sync = m;
   if (!CH.loaded) return;
-  if (m.done || !m.running) { await chLoad(true); return; }
-  if (S.view === 'champions' && !CHS.open) renderKeep();
+  // new games: reload the list at most every 4 s; otherwise just update the progress bar
+  const bar = document.querySelector('.ch-syncbar');
+  if (bar && m.running) { const tmp = document.createElement('div'); tmp.innerHTML = chSyncBar(); if (tmp.firstElementChild) bar.replaceWith(tmp.firstElementChild); }
+  const due = () => { chReloadAt = Date.now(); chLoad(true); };
+  if (!m.running) { clearTimeout(chReloadTimer); due(); return; }
+  if (m.done && !chReloadTimer) chReloadTimer = setTimeout(() => { chReloadTimer = null; if (!CHS.open && !gEdit && !(document.activeElement && document.activeElement.matches && document.activeElement.matches('input, textarea, [contenteditable]'))) due(); }, Math.max(0, 4000 - (Date.now() - chReloadAt)));
 });
 
 // ---------- Focus on: tips worked out from your last 20 games on this champion, by role ----------

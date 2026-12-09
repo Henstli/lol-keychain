@@ -210,7 +210,7 @@ async function matchesJob(force) {
 let syncRunning = false, syncStats = { done: 0, total: 0, running: false };
 const SYNC_GAP = () => (db.settings.mode === 'server' ? 3000 : 1600);
 const BACKFILL_MAX = () => (db.settings.mode === 'server' ? 150 : 1000);
-async function syncAccount(a) {
+async function syncAccount(a, quick) {
   const puuid = a.cache && a.cache.puuid;
   if (!puuid) return 0;
   const base = `https://${MATCH_CLUSTER(a.region)}.api.riotgames.com/lol/match/v5/matches/`;
@@ -222,16 +222,17 @@ async function syncAccount(a) {
       if (locked() || refreshing) { await sleep(5000); }
       if (store.has(id, a.id)) continue;
       const m = await riot(base + id);
-      if (store.add(m, a.id, puuid, mode)) { added++; syncStats.done++; }
+      if (store.add(m, a.id, puuid, mode)) { added++; syncStats.done++; syncSend(); }
       await sleep(SYNC_GAP());
     }
     // how far back this account has been checked (also counts ARAM and other skipped games)
     for (const id of ids) { const t = store.timeOf(id, a.id); if (t && (!st.cursor || t < st.cursor)) st.cursor = t; }
   };
-  // 1) new games since the newest saved one
+  // 1) new games since the newest saved one (quick pass: only the last 20, so every account has games fast)
   const since = st.newest ? `&startTime=${Math.floor(st.newest / 1000) + 1}` : '';
   for (let start = 0; start < 1000; start += 100) {
-    const ids = await riot(`${base}by-puuid/${puuid}/ids?count=100&start=${start}${since}`);
+    const ids = await riot(`${base}by-puuid/${puuid}/ids?count=${quick ? 20 : 100}&start=${start}${since}`);
+    if (quick) { await take(ids); return added; }
     await take(ids);
     if (ids.length < 100) break;
     if (!st.newest) break; // first run: the backfill below continues from here
@@ -260,23 +261,34 @@ async function syncAccount(a) {
   }
   return added;
 }
+// progress for the Champions page: which pass, which account, how many games were saved
+const syncSend = () => send('matches', { ...syncStats, total: store.list().length });
 async function syncJob() {
   if (syncRunning || locked() || !db.settings.welcomeDone) return;
-  syncRunning = true; syncStats = { done: 0, running: true };
-  send('matches', { running: true });
+  syncRunning = true;
+  const list = [...db.accounts].filter(a => a.cache && a.cache.puuid).sort((x, y) => (y.lastUsed || 0) - (x.lastUsed || 0));
+  syncStats = { done: 0, running: true, phase: 'recent', i: 0, n: list.length, name: '' };
+  syncSend();
   try {
-    for (const a of [...db.accounts].sort((x, y) => (y.lastUsed || 0) - (x.lastUsed || 0))) {
-      if (locked()) break;
-      try { await syncAccount(a); send('matches', { running: true, done: syncStats.done }); }
-      catch (e) { if (['offline', 'service', 'key', 'invite'].includes(e.kind)) break; }
+    // two passes: first the last 20 games of every account, then older games and game details
+    outer: for (const phase of ['recent', 'older']) {
+      syncStats.phase = phase;
+      for (let i = 0; i < list.length; i++) {
+        const a = list[i];
+        if (locked()) break outer;
+        syncStats.i = i + 1; syncStats.name = (a.cache && a.cache.name) || a.riotId.split('#')[0]; syncSend();
+        try { await syncAccount(a, phase === 'recent'); }
+        catch (e) { if (['offline', 'service', 'key', 'invite'].includes(e.kind)) break outer; }
+        store.flush();
+      }
     }
   } finally {
     syncRunning = false; syncStats.running = false;
     store.flush();
-    send('matches', { running: false, done: syncStats.done });
+    syncSend();
   }
 }
-ipcMain.handle('matches', () => ({ games: locked() ? [] : store.list(), reviews: locked() ? {} : store.reviews(), syncing: syncRunning, ddVer }));
+ipcMain.handle('matches', () => ({ games: locked() ? [] : store.list(), reviews: locked() ? {} : store.reviews(), syncing: syncRunning, sync: { ...syncStats, total: store.list().length }, ddVer }));
 ipcMain.handle('ddVersion', async () => { try { return await ddragonVersion(); } catch { return (await assets.getVersion()) || null; } }); // offline: the patch saved on disk
 ipcMain.handle('review', (_, k, r) => { if (locked()) return; store.setReview(k, r); });
 ipcMain.handle('matchTimeline', async (_, matchId, accId) => {
