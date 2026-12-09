@@ -261,13 +261,16 @@ async function syncAccount(a, quick) {
   // 3) game timelines (start items, skill order, gold at 10 and 15) for the last 100 games of this account
   const recent = store.list().filter(g => g.acc === a.id).sort((x, y) => y.start - x.start).slice(0, 100)
     .filter(g => !g.tl && (!g.tlTried || Date.now() - g.tlTried > 7 * 86400e3));
+  let di = 0;
   for (const g of recent) {
     if (locked()) break;
+    syncStats.detail = { i: ++di, n: recent.length }; syncSend(); // shown as "game details 34 of 100"
     if (refreshing) await sleep(5000);
     try { store.addTimeline(g.id, a.id, await riotPatient(`${base}${g.id}/timeline`)); }
     catch (e) { store.markTried(g.id, a.id); if (['offline', 'invite'].includes(e.kind)) throw e; }
     if (!lastCacheHit) await sleep(SYNC_GAP());
   }
+  syncStats.detail = null;
   return added;
 }
 function syncLog(line) { try { fs.appendFileSync(path.join(app.getPath('userData'), 'matches', 'sync-log.txt'), new Date().toISOString() + ' ' + line + '\n'); } catch {} }
@@ -288,7 +291,7 @@ async function syncJob() {
       for (let i = 0; i < list.length; i++) {
         const a = list[i];
         if (locked()) break outer;
-        syncStats.i = i + 1; syncStats.name = (a.cache && a.cache.name) || a.riotId.split('#')[0]; syncSend();
+        syncStats.detail = null; syncStats.i = i + 1; syncStats.name = (a.cache && a.cache.name) || a.riotId.split('#')[0]; syncSend();
         try { await syncAccount(a, phase === 'recent'); }
         catch (e) {
           // remembered and shown on the Champions page, and written to matches/sync-log.txt

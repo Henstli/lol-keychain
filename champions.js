@@ -118,7 +118,7 @@ function chSyncBar() {
   if (!CH.syncing || !s) return '';
   const what = s.phase === 'older' ? 'Older games and game details' : 'Recent games of every account';
   const pct = s.n ? Math.round(((s.phase === 'older' ? s.n : 0) + Math.max(0, s.i - 1)) / (s.n * 2) * 100) : 0;
-  return `<div class="ch-syncbar" role="status"><span class="ch-spin sm"></span><div class="t"><b>Saving your match history</b><span>${what} · account ${s.i} of ${s.n}${s.name && !streamer() ? ' (' + esc(s.name) + ')' : ''} · ${s.done} new ${s.done === 1 ? 'game' : 'games'} saved, ${s.total} in total</span></div><div class="ch-syncp"><i style="width:${pct}%"></i></div></div>`;
+  return `<div class="ch-syncbar" role="status"><span class="ch-spin sm"></span><div class="t"><b>Saving your match history</b><span>${what} · account ${s.i} of ${s.n}${s.name && !streamer() ? ' (' + esc(s.name) + ')' : ''}${s.detail ? ` · game details ${s.detail.i} of ${s.detail.n}` : ''} · ${s.done} new ${s.done === 1 ? 'game' : 'games'} saved, ${s.total} in total</span></div><div class="ch-syncp"><i style="width:${pct}%"></i></div></div>`;
 }
 
 CH_ACTS.syncNow = async () => { CH.syncing = true; CH.sync = { phase: 'recent', i: 0, n: S.accounts.length, done: 0, total: CH.games.length }; await ipc.invoke('syncNow'); };
