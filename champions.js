@@ -386,6 +386,8 @@ ipc.on('matches', async (m) => {
   // new games: reload the list at most every 4 s; otherwise just update the progress bar
   const bar = document.querySelector('.ch-syncbar');
   if (bar && m.running) { const tmp = document.createElement('div'); tmp.innerHTML = chSyncBar(); if (tmp.firstElementChild) bar.replaceWith(tmp.firstElementChild); }
+  // the bar is not on the page yet (saving started after the page was drawn): draw it now
+  else if (!bar && m.running && S.view === 'champions' && !CHS.open && !gEdit && !(document.activeElement && document.activeElement.matches && document.activeElement.matches('input, textarea, [contenteditable]'))) renderKeep();
   const due = () => { chReloadAt = Date.now(); chLoad(true); };
   if (!m.running) { clearTimeout(chReloadTimer); due(); return; }
   if (m.done && !chReloadTimer) chReloadTimer = setTimeout(() => { chReloadTimer = null; if (!CHS.open && !gEdit && !(document.activeElement && document.activeElement.matches && document.activeElement.matches('input, textarea, [contenteditable]'))) due(); }, Math.max(0, 4000 - (Date.now() - chReloadAt)));
