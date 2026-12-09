@@ -1,6 +1,6 @@
 {
   "name": "lol-manager",
-  "version": "2.1.2",
+  "version": "2.2.0",
   "description": "Alts, a local manager for League of Legends accounts",
   "author": "Alts",
   "main": "main.js",
@@ -32,7 +32,8 @@
       "fonts/**",
       "tray.png",
       "tray@2x.png",
-      "ui.js"
+      "ui.js",
+      "assetCache.js"
     ],
     "win": {
       "target": "nsis",

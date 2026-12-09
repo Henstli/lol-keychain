@@ -3,9 +3,14 @@ const { execFile, spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const assets = require('./assetCache');
 
 // the data folder stays the same for "npm start" and for the installed app
 app.setPath('userData', path.join(app.getPath('appData'), 'lol-manager'));
+// Riot images (profile icons, champions, items, runes...) are saved on disk and loaded from there
+assets.registerScheme();
+const DD = 'alts-asset://dd';
+const localAsset = (u) => (typeof u === 'string' ? u.replace('https://ddragon.leagueoflegends.com', DD) : u);
 
 const APP_VERSION = require('./package.json').version;
 const DEFAULTS = {
@@ -40,6 +45,9 @@ function migrate() {
     if (a.tags) a.tags = [...new Set(a.tags.map(t => (t in TAGMAP ? TAGMAP[t] : t)).filter(Boolean))];
     a.groups = a.groups || [];
     if (a.pinned === undefined) a.pinned = false;
+    // older versions saved web links to Riot images; point them to the local copies
+    if (a.cache && a.cache.icon) a.cache.icon = localAsset(a.cache.icon);
+    (a.games || []).forEach(g => { g.icon = localAsset(g.icon); });
   });
 }
 const load = () => {
@@ -168,7 +176,7 @@ async function fetchMatches(a) {
     if (!p) continue;
     games.push({
       id, win: !!p.win, champ: p.championName, k: p.kills, d: p.deaths, as: p.assists,
-      icon: ver ? `https://ddragon.leagueoflegends.com/cdn/${ver}/img/champion/${p.championName}.png` : '',
+      icon: ver ? `${DD}/cdn/${ver}/img/champion/${p.championName}.png` : '',
       end: m.info.gameEndTimestamp, queue: m.info.queueId, remake: m.info.gameDuration < 300 || !!p.gameEndedInEarlySurrender,
     });
   }
@@ -233,7 +241,7 @@ async function profile(puuid, region) {
   const ver = await ddragonVersion();
   return {
     level: sum.summonerLevel,
-    icon: `https://ddragon.leagueoflegends.com/cdn/${ver}/img/profileicon/${sum.profileIconId}.png`,
+    icon: `${DD}/cdn/${ver}/img/profileicon/${sum.profileIconId}.png`,
     solo: fmt(ent.find(e => e.queueType === 'RANKED_SOLO_5x5')),
     flex: fmt(ent.find(e => e.queueType === 'RANKED_FLEX_SR')),
   };
@@ -898,6 +906,7 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on('second-instance', () => showMain());
   app.whenReady().then(() => {
+    assets.init();
     load();
     autoBackup();
     nativeTheme.themeSource = db.settings.theme === 'system' ? 'system' : db.settings.theme;
@@ -923,6 +932,8 @@ if (!app.requestSingleInstanceLock()) {
     registerHotkey();
     updateWatcher();
     setupUpdates();
+    // new League patch: download the new icons quietly in the background
+    setTimeout(() => assets.syncPatch().catch(() => {}), 5000);
   });
   app.on('before-quit', () => { quitting = true; });
   app.on('before-quit', () => { if (!locked() && db.accounts.length) { db.seenRanks = soloNow(); try { save(); } catch {} } });
