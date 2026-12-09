@@ -153,8 +153,10 @@ async function riot(url, tries = 0) {
     const msg = { 401: 'Riot rejected the API key', 403: 'The API key is invalid or expired', 404: 'Riot ID not found', 429: 'Too many requests, trying again later' }[r.status] || (r.status >= 500 ? 'Riot data is not loading right now' : 'Riot API error ' + r.status);
     throw riotError(r.status, msg);
   }
+  lastCacheHit = r.headers.get('X-Cache') === 'hit'; // answered from the Alts server's saved copy, no Riot request used
   return r.json();
 }
+let lastCacheHit = false;
 // ---------- match history: last 5 games and games per day ----------
 const MATCH_CLUSTER = r => (['euw', 'eune', 'tr', 'ru', 'me'].includes(r) ? 'europe' : ['na', 'br', 'lan', 'las'].includes(r) ? 'americas' : ['kr', 'jp'].includes(r) ? 'asia' : 'sea');
 const dayKey = (t = Date.now()) => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
@@ -209,8 +211,17 @@ async function matchesJob(force) {
 // Runs quietly in the background, one request at a time and slowly, so it never gets in the
 // way of the normal refresh. New games first, then older games up to a limit per account.
 let syncRunning = false, syncStats = { done: 0, total: 0, running: false };
-const SYNC_GAP = () => (db.settings.mode === 'server' ? 3000 : 1600);
+// Riot allows 100 requests per 2 minutes per key, so about one request every 1.2 s. The Alts server also
+// paces everyone who shares its key and answers "busy" when it is full; saving then waits and goes on.
+const SYNC_GAP = () => 1250;
 const BACKFILL_MAX = () => (db.settings.mode === 'server' ? 150 : 1000);
+// background requests: when the limit is full, wait a bit longer and try again instead of failing
+async function riotPatient(url) {
+  for (let i = 0; ; i++) {
+    try { return await riot(url); }
+    catch (e) { if (e.kind !== 'rate' || i >= 10) throw e; await sleep(15000); }
+  }
+}
 async function syncAccount(a, quick) {
   const puuid = a.cache && a.cache.puuid;
   if (!puuid) return 0;
@@ -222,9 +233,9 @@ async function syncAccount(a, quick) {
     for (const id of ids) {
       if (locked() || refreshing) { await sleep(5000); }
       if (store.has(id, a.id)) continue;
-      const m = await riot(base + id);
+      const m = await riotPatient(base + id);
       if (store.add(m, a.id, puuid, mode)) { added++; syncStats.done++; syncSend(); }
-      await sleep(SYNC_GAP());
+      if (!lastCacheHit) await sleep(SYNC_GAP());
     }
     // how far back this account has been checked (also counts ARAM and other skipped games)
     for (const id of ids) { const t = store.timeOf(id, a.id); if (t && (!st.cursor || t < st.cursor)) st.cursor = t; }
@@ -232,15 +243,15 @@ async function syncAccount(a, quick) {
   // 1) new games since the newest saved one (quick pass: only the last 20, so every account has games fast).
   // The list requests use the same simple form as the "last 5 games" on the cards.
   const ids0 = st.newest
-    ? await riot(`${base}by-puuid/${puuid}/ids?startTime=${Math.floor(st.newest / 1000) + 1}&count=100`)
-    : await riot(`${base}by-puuid/${puuid}/ids?count=${quick ? 20 : 100}`);
+    ? await riotPatient(`${base}by-puuid/${puuid}/ids?startTime=${Math.floor(st.newest / 1000) + 1}&count=100`)
+    : await riotPatient(`${base}by-puuid/${puuid}/ids?count=${quick ? 20 : 100}`);
   await take(ids0);
   if (quick) return added;
   // 2) older games, until Riot has no more or the limit is reached
   while (!st.backDone && !locked()) {
     const have = store.list().filter(g => g.acc === a.id).length;
     if (have >= BACKFILL_MAX()) { st.backDone = true; break; }
-    const ids = await riot(st.cursor ? `${base}by-puuid/${puuid}/ids?endTime=${Math.floor(st.cursor / 1000) - 1}&count=100` : `${base}by-puuid/${puuid}/ids?count=100`);
+    const ids = await riotPatient(st.cursor ? `${base}by-puuid/${puuid}/ids?endTime=${Math.floor(st.cursor / 1000) - 1}&count=100` : `${base}by-puuid/${puuid}/ids?count=100`);
     if (!ids.length) { st.backDone = true; break; }
     const before = st.cursor;
     await take(ids);
@@ -253,9 +264,9 @@ async function syncAccount(a, quick) {
   for (const g of recent) {
     if (locked()) break;
     if (refreshing) await sleep(5000);
-    try { store.addTimeline(g.id, a.id, await riot(`${base}${g.id}/timeline`)); }
+    try { store.addTimeline(g.id, a.id, await riotPatient(`${base}${g.id}/timeline`)); }
     catch (e) { store.markTried(g.id, a.id); if (['offline', 'invite'].includes(e.kind)) throw e; }
-    await sleep(SYNC_GAP());
+    if (!lastCacheHit) await sleep(SYNC_GAP());
   }
   return added;
 }
