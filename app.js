@@ -29,6 +29,7 @@ const P = {
   line: '<path d="M3 20h18M4 15l5-5 4 3 7-7"/>',
   cog: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5l1.6 2.6 3-.6.6 3 2.6 1.6-1.4 2.9 1.4 2.9-2.6 1.6-.6 3-3-.6-1.6 2.6-1.6-2.6-3 .6-.6-3-2.6-1.6L5.6 12 4.2 9.1l2.6-1.6.6-3 3 .6z"/>',
   mini: '<rect x="3" y="4" width="18" height="16" rx="2"/><rect x="13" y="7" width="5" height="10" rx="1"/>',
+  crown: '<path d="M4 18h16"/><path d="M5 15 3.5 7l5 3.5L12 4l3.5 6.5 5-3.5L19 15z"/>',
   wifi: '<path d="M2 8.5a15 15 0 0 1 20 0"/><path d="M5 12a10.5 10.5 0 0 1 14 0"/><path d="M8.5 15.5a5 5 0 0 1 7 0"/><path d="M3 3l18 18"/>',
 };
 const ic = (n, s = 16) => `<svg class="i" width="${s}" height="${s}" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`;
@@ -195,22 +196,21 @@ function render() {
   }
   S.helloTried = false;
   if (!S.status.welcomeDone) { root.innerHTML = welcome(); return; }
-  const page = { accounts: accountsPage, groups: groupsPage, goals: goalsPage, stats: statsPage, settings: settingsPage }[S.view]();
+  const page = { accounts: accountsPage, champions: championsPage, groups: groupsPage, goals: goalsPage, stats: statsPage, settings: settingsPage }[S.view]();
   root.innerHTML = `<div id="app">${sidebar()}<main>${page}</main></div>${S.detail ? drawer() : ''}${S.modal ? modal() : ''}${S.sw ? switcher() : ''}`;
   if (S.sw) { const i = $('#swq'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
 }
 
 function sidebar() {
-  const goals = S.accounts.filter((a) => a.goal).length;
   const item = (v, icon, label, count) => `<button class="navitem" type="button" data-act="view" data-v="${v}" ${S.view === v ? 'aria-current="page"' : ''}>${ic(icon)}<span class="lbl">${label}</span>${count !== '' ? `<span class="count">${count}</span>` : ''}</button>`;
   return `<nav class="side" aria-label="Main">
     <div class="brand"><div class="mark">${ic('key', 15)}</div><span>Alts Keychain</span></div>
     ${item('accounts', 'grid', 'Accounts', S.accounts.length)}
+    ${item('champions', 'crown', 'Champions', '')}
     ${item('groups', 'folder', 'Groups', S.groups.length || '')}
-    ${item('goals', 'target', 'Goals', goals || '')}
     ${item('stats', 'line', 'Stats', '')}
-    ${item('settings', 'cog', 'Settings', '')}
     ${S.status.vault ? `<div class="vaultbox"><div><b>Vault unlocked</b>${S.status.lockMinutes ? 'Locks after ' + S.status.lockMinutes + ' min idle' : 'Never locks by itself'}</div><button class="btn sm" type="button" data-act="lockNow">${ic('lock', 14)}Lock now</button></div>` : `<div class="vaultbox"><div><b>Vault is off</b>Logins are stored as plain text</div><button class="btn sm" type="button" data-act="view" data-v="settings" data-scat="security">Turn on</button></div>`}
+    <div class="side-bottom">${item('settings', 'cog', 'Settings', '')}</div>
     <div class="version">Version ${esc(S.status.version)}</div>
   </nav>`;
 }
@@ -433,7 +433,7 @@ function modal() {
   if (m.type === 'whatsnew') {
     const list = (label, cls, items) => `<div><span class="pill ${cls}">${label}</span><ul style="margin:8px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:6px;line-height:1.45">${items.map((i) => `<li>${i}</li>`).join('')}</ul></div>`;
     return scrim + `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="wn-h"><div class="mhead"><h2 id="wn-h">What’s new in ${esc(S.status.version)}</h2></div><div class="mbody">
-      ${list('New', 'good', ['New name and look: Alts Keychain', 'Last 5 games on every card and in the details, games per day on the Stats page', 'Mini window that opens next to the Riot Client and closes with it', 'Main account that always stays at the top of the mini window', 'Icon next to the clock: copy logins from there, the app keeps running when you close the window', 'Unlock with Windows Hello (fingerprint, face or PIN)', 'Updates install by themselves', 'Invite codes: no Riot API key needed'])}
+      ${list('New', 'good', ['Champions page: your champion pool with a main champion, Focus on tips, matchups with your own game plan and build, builds with runes, items and skill order, every game with scoreboard, runes, stats and your review, and goals per champion', 'Match history is saved on your computer, so your stats stay complete (Full or Compact in Settings, Data and refresh)', 'Champion, item and rune images are saved on disk and load instantly', 'New name and look: Alts Keychain', 'Last 5 games on every card and in the details, games per day on the Stats page', 'Mini window that opens next to the Riot Client and closes with it', 'Main account that always stays at the top of the mini window', 'Icon next to the clock: copy logins from there, the app keeps running when you close the window', 'Unlock with Windows Hello (fingerprint, face or PIN)', 'Updates install by themselves', 'Invite codes: no Riot API key needed'])}
       ${list('Improved', 'warn', ['Drag account cards to arrange them, your order is remembered', 'Groups: drag accounts into groups, one account can be in several', 'Cleaner goal cards', 'New dropdowns and calendar', 'Refreshing is much faster and cards update one by one', 'Starts with Windows quietly next to the clock'])}
     </div><div class="mfoot"><button class="btn primary" type="button" data-act="closeWhatsNew" style="margin-left:auto">Got it</button></div></div>`;
   }
@@ -656,7 +656,8 @@ function settingsPage() {
       + (s.platform === 'win32' ? `<div class="srow"><div class="lab"><b>Windows Hello</b><span>${!s.vault ? 'Turn on the vault first.' : S.helloAvail === false ? 'Not set up on this computer. Add a PIN, fingerprint or face in Windows Settings, Accounts, Sign-in options.' : 'Unlock with your fingerprint, face or Windows PIN. The master password keeps working too.'}</span></div><button class="switch" type="button" role="switch" aria-checked="${!!s.hello}" aria-label="Windows Hello" data-act="hello" ${!s.vault || S.helloAvail === false ? 'disabled' : ''}></button><p class="error-text" id="helloErr" style="flex-basis:100%;margin:0"></p></div>` : '')],
     privacy: ['Privacy', 'Useful when you stream or share your screen.', sw('streamer', 'Streamer mode', 'Hides Riot IDs, logins, emails and notes.') + seg('clipSeconds', 'Clear clipboard after', 'Copied logins and passwords are removed.', [[15, '15 s'], [30, '30 s'], [60, '60 s']])],
     keys: ['Shortcuts', 'The copy shortcut works even when the app is in the background.', row('Copy login, then password', 'First press copies the login of the active account, the next press within 30 s the password. The active account is the one you last clicked or copied from.', `<span class="kbd" style="font-size:13px;padding:4px 10px">${esc(S.capture ? 'Press keys…' : hotkeyText(s.hotkey))}</span><button class="btn sm" type="button" data-act="captureKey">${S.capture ? 'Cancel' : 'Change'}</button>`) + row('Quick switcher', 'Search accounts and actions inside the app.', '<span class="kbd" style="font-size:13px;padding:4px 10px">Ctrl+K</span>')],
-    data: ['Data and refresh', 'How often ranks and levels load.', seg('autoRefreshMin', 'Refresh while open', 'Data always refreshes at startup.', [[0, 'Startup only'], [30, '30 min'], [60, '1 hour'], [180, '3 hours']]) + row('Split end date', 'Used for the countdown on the Stats page.', `<input class="input" type="date" id="splitEnd" value="${esc(s.splitEnd || '')}" style="width:170px;height:34px" aria-label="Split end date">`)],
+    data: ['Data and refresh', 'How often ranks and levels load.', seg('autoRefreshMin', 'Refresh while open', 'Data always refreshes at startup.', [[0, 'Startup only'], [30, '30 min'], [60, '1 hour'], [180, '3 hours']]) + row('Split end date', 'Used for the countdown on the Stats page.', `<input class="input" type="date" id="splitEnd" value="${esc(s.splitEnd || '')}" style="width:170px;height:34px" aria-label="Split end date">`)
+      + `<div class="srow"><div class="lab"><b>Match history</b><span>${s.matchStore === 'compact' ? 'Compact keeps a short summary of every game. Uses much less space, but the raw Riot data of each game is not kept.' : 'Full keeps every game exactly as Riot sends it. Your Champions stats stay complete even after Riot stops showing old games.'}${S.matchSize ? ' Now ' + S.matchSize.games + ' games, ' + (S.matchSize.bytes / 1048576).toFixed(1) + ' MB.' : ''}</span>${s.matchStore !== 'compact' ? '<span style="color:var(--warn);display:block;margin-top:4px">Switching to Compact deletes the raw data that is already saved. Summaries stay.</span>' : ''}</div><div class="seg" role="group" aria-label="Match history"><button type="button" data-act="matchStore" data-v="full" aria-pressed="${s.matchStore !== 'compact'}">Full</button><button type="button" data-act="matchStore" data-v="compact" aria-pressed="${s.matchStore === 'compact'}">Compact</button></div></div>`],
     api: ['Riot data', 'Where levels and ranks come from.', seg2('Connection', s.mode === 'server' ? 'Through the Alts server with an invite code. No API key needed.' : 'Directly from Riot with your own API key.', [['server', 'Invite code', !!s.inviteHint], ['own', 'Own API key', !!s.hasOwnKey]], s.mode)
       + `<div class="srow"><div class="lab"><b>Invite code</b><span>${s.inviteHint ? 'Saved: ' + esc(s.inviteHint) : 'The code you got from a friend, for example LK-AB12-CD34.'}</span></div><div style="display:flex;gap:6px;flex:1 1 320px"><input class="input mono" id="inviteCode" placeholder="LK-XXXX-XXXX" style="height:34px;text-transform:uppercase" autocomplete="off"><button class="btn sm ${s.mode === 'server' ? 'primary' : ''}" type="button" data-act="saveInvite">Save and check</button></div><p class="error-text" id="invErr" style="flex-basis:100%;margin:0"></p></div>`
       + `<div class="srow"><div class="lab"><b>Own Riot API key</b><span>${s.hasOwnKey ? 'Saved: ' + esc(s.keyHint) + '. ' : ''}From developer.riotgames.com. Development keys expire every 24 hours. <button class="btn xs ghost" type="button" data-act="openPortal" style="padding:0 4px;color:var(--accent)">Open portal</button></span></div><div style="display:flex;gap:6px;flex:1 1 320px"><input class="input" id="apiKey" placeholder="RGAPI-…" style="height:34px" autocomplete="off"><button class="btn sm ${s.mode === 'own' ? 'primary' : ''}" type="button" data-act="saveKey">Save and check</button></div><p class="error-text" id="keyErr" style="flex-basis:100%;margin:0"></p></div>`],
@@ -899,7 +900,8 @@ document.addEventListener('click', async (e) => {
     case 'gMenu': S.gMenu = S.gMenu === v ? null : v; renderKeep(); break;
     case 'askGroupDelete': { const g = S.groups.find((x) => x.id === v); S.modal = { type: 'confirmGroupDelete', id: v, name: g ? g.name : '' }; render(); break; }
     case 'scope': S.statsScope = v; render(); break;
-    case 'scat': S.scat = v; S.capture = false; render(); if (v === 'security' && S.helloAvail === undefined && S.status.platform === 'win32') { S.helloAvail = null; ipc.invoke('helloStatus').then((h) => { S.helloAvail = h.available; if (S.view === 'settings' && S.scat === 'security') render(); }); } break;
+    case 'matchStore': S.status = await ipc.invoke('setMatchStore', v); S.matchSize = await ipc.invoke('matchStorage'); render(); toast(v === 'compact' ? 'Match history: Compact' : 'Match history: Full'); break;
+    case 'scat': if (v === 'data') ipc.invoke('matchStorage').then((m) => { S.matchSize = m; if (S.view === 'settings' && S.scat === 'data') render(); }); S.scat = v; S.capture = false; render(); if (v === 'security' && S.helloAvail === undefined && S.status.platform === 'win32') { S.helloAvail = null; ipc.invoke('helloStatus').then((h) => { S.helloAvail = h.available; if (S.view === 'settings' && S.scat === 'security') render(); }); } break;
     case 'toggleSet': setSetting({ [el.dataset.k]: !S.status[el.dataset.k] }); break;
     case 'segSet': { const k = el.dataset.k; const num = ['lockMinutes', 'clipSeconds', 'autoRefreshMin'].includes(k); await setSetting({ [k]: num ? Number(v) : v === 'true' ? true : v === 'false' ? false : v }); setupTimers(); break; }
     case 'captureKey': S.capture = !S.capture; render(); break;
