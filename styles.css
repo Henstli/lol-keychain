@@ -814,3 +814,4 @@ b.w { color: var(--win); } b.l, span.l { color: var(--loss); }
 .ch-syncp { width: 160px; height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; flex: none; } .ch-syncp i { display: block; height: 100%; background: var(--accent); border-radius: 3px; transition: width .4s; }
 .ch-spin.sm { width: 18px; height: 18px; flex: none; }
 .ch-empty .ch-syncbar { margin: 6px 0; max-width: 640px; }
+.ch-syncbar.err { border-color: var(--danger-border); } .ch-syncbar.err > svg { color: var(--bad); }

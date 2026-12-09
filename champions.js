@@ -34,6 +34,7 @@ async function chLoad(force) {
     const r = await ipc.invoke('matches');
     CH.games = r.games || []; CH.reviews = r.reviews || {}; CH.syncing = !!r.syncing; CH.sync = r.sync || null;
     if (!force) CH.cd = (await ipc.invoke('champData')) || {};
+    if (!force && !CH.syncing && !CH.games.length) { ipc.invoke('syncNow'); CH.syncing = true; CH.sync = { phase: 'recent', i: 0, n: S.accounts.length, done: 0, total: 0 }; }
     if (!CH.dd) await chLoadDD();
     CH.loaded = true;
   } finally { CH.loading = false; }
@@ -112,12 +113,14 @@ function topRole(gs) {
 // ---------- sync progress, shown while games are being saved ----------
 function chSyncBar() {
   const s = CH.sync;
+  if (s && !CH.syncing && s.err) return `<div class="ch-syncbar err" role="alert">${ic('alert', 18)}<div class="t"><b>Some games could not be saved</b><span>${esc(s.err)}</span></div><button class="btn sm" type="button" data-chact="syncNow">Try again</button></div>`;
   if (!CH.syncing || !s) return '';
   const what = s.phase === 'older' ? 'Older games and game details' : 'Recent games of every account';
   const pct = s.n ? Math.round(((s.phase === 'older' ? s.n : 0) + Math.max(0, s.i - 1)) / (s.n * 2) * 100) : 0;
   return `<div class="ch-syncbar" role="status"><span class="ch-spin sm"></span><div class="t"><b>Saving your match history</b><span>${what} · account ${s.i} of ${s.n}${s.name && !streamer() ? ' (' + esc(s.name) + ')' : ''} · ${s.done} new ${s.done === 1 ? 'game' : 'games'} saved, ${s.total} in total</span></div><div class="ch-syncp"><i style="width:${pct}%"></i></div></div>`;
 }
 
+CH_ACTS.syncNow = async () => { CH.syncing = true; CH.sync = { phase: 'recent', i: 0, n: S.accounts.length, done: 0, total: CH.games.length }; await ipc.invoke('syncNow'); };
 // ---------- page ----------
 function championsPage() {
   if (!CH.loaded) { chLoad(); return `<div class="page">${topbar('Champions')}<div class="card-box ch-empty"><div class="ch-spin"></div>Loading your games…</div></div>`; }

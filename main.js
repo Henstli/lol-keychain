@@ -173,6 +173,7 @@ async function fetchMatches(a) {
   for (const id of last) {
     if (known[id]) { games.push(known[id]); continue; }
     const m = await riot(base + id);
+    try { if (!store.has(id, a.id)) store.add(m, a.id, puuid, db.settings.matchStore === 'compact' ? 'compact' : 'full'); } catch {}
     const p = m && m.info && (m.info.participants || []).find(x => x.puuid === puuid);
     if (!p) continue;
     games.push({
@@ -228,21 +229,18 @@ async function syncAccount(a, quick) {
     // how far back this account has been checked (also counts ARAM and other skipped games)
     for (const id of ids) { const t = store.timeOf(id, a.id); if (t && (!st.cursor || t < st.cursor)) st.cursor = t; }
   };
-  // 1) new games since the newest saved one (quick pass: only the last 20, so every account has games fast)
-  const since = st.newest ? `&startTime=${Math.floor(st.newest / 1000) + 1}` : '';
-  for (let start = 0; start < 1000; start += 100) {
-    const ids = await riot(`${base}by-puuid/${puuid}/ids?count=${quick ? 20 : 100}&start=${start}${since}`);
-    if (quick) { await take(ids); return added; }
-    await take(ids);
-    if (ids.length < 100) break;
-    if (!st.newest) break; // first run: the backfill below continues from here
-  }
+  // 1) new games since the newest saved one (quick pass: only the last 20, so every account has games fast).
+  // The list requests use the same simple form as the "last 5 games" on the cards.
+  const ids0 = st.newest
+    ? await riot(`${base}by-puuid/${puuid}/ids?startTime=${Math.floor(st.newest / 1000) + 1}&count=100`)
+    : await riot(`${base}by-puuid/${puuid}/ids?count=${quick ? 20 : 100}`);
+  await take(ids0);
+  if (quick) return added;
   // 2) older games, until Riot has no more or the limit is reached
   while (!st.backDone && !locked()) {
     const have = store.list().filter(g => g.acc === a.id).length;
     if (have >= BACKFILL_MAX()) { st.backDone = true; break; }
-    const end = st.cursor ? `&endTime=${Math.floor(st.cursor / 1000) - 1}` : '';
-    const ids = await riot(`${base}by-puuid/${puuid}/ids?count=100&start=0${end}`);
+    const ids = await riot(st.cursor ? `${base}by-puuid/${puuid}/ids?endTime=${Math.floor(st.cursor / 1000) - 1}&count=100` : `${base}by-puuid/${puuid}/ids?count=100`);
     if (!ids.length) { st.backDone = true; break; }
     const before = st.cursor;
     await take(ids);
@@ -256,18 +254,21 @@ async function syncAccount(a, quick) {
     if (locked()) break;
     if (refreshing) await sleep(5000);
     try { store.addTimeline(g.id, a.id, await riot(`${base}${g.id}/timeline`)); }
-    catch (e) { store.markTried(g.id, a.id); if (['offline', 'service', 'key', 'invite'].includes(e.kind)) throw e; }
+    catch (e) { store.markTried(g.id, a.id); if (['offline', 'invite'].includes(e.kind)) throw e; }
     await sleep(SYNC_GAP());
   }
   return added;
 }
+function syncLog(line) { try { fs.appendFileSync(path.join(app.getPath('userData'), 'matches', 'sync-log.txt'), new Date().toISOString() + ' ' + line + '\n'); } catch {} }
+ipcMain.handle('syncNow', () => { syncJob(); return true; });
 // progress for the Champions page: which pass, which account, how many games were saved
 const syncSend = () => send('matches', { ...syncStats, total: store.list().length });
 async function syncJob() {
   if (syncRunning || locked() || !db.settings.welcomeDone) return;
   syncRunning = true;
   const list = [...db.accounts].filter(a => a.cache && a.cache.puuid).sort((x, y) => (y.lastUsed || 0) - (x.lastUsed || 0));
-  syncStats = { done: 0, running: true, phase: 'recent', i: 0, n: list.length, name: '' };
+  syncStats = { done: 0, running: true, phase: 'recent', i: 0, n: list.length, name: '', err: null };
+  if (!list.length) syncStats.err = 'No account has been loaded from Riot yet. Refresh your accounts first.';
   syncSend();
   try {
     // two passes: first the last 20 games of every account, then older games and game details
@@ -278,7 +279,12 @@ async function syncJob() {
         if (locked()) break outer;
         syncStats.i = i + 1; syncStats.name = (a.cache && a.cache.name) || a.riotId.split('#')[0]; syncSend();
         try { await syncAccount(a, phase === 'recent'); }
-        catch (e) { if (['offline', 'service', 'key', 'invite'].includes(e.kind)) break outer; }
+        catch (e) {
+          // remembered and shown on the Champions page, and written to matches/sync-log.txt
+          syncStats.err = (e.message || 'Error') + (e.status ? ' (' + e.status + ')' : ''); syncStats.errAt = Date.now();
+          syncLog(`${a.riotId}: ${syncStats.err}`);
+          if (['offline', 'invite'].includes(e.kind)) break outer;
+        }
         store.flush();
       }
     }
