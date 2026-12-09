@@ -33,7 +33,9 @@
       "tray.png",
       "tray@2x.png",
       "ui.js",
-      "assetCache.js"
+      "assetCache.js",
+      "matchStore.js",
+      "champions.js"
     ],
     "win": {
       "target": "nsis",

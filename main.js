@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const assets = require('./assetCache');
+const store = require('./matchStore');
 
 // the data folder stays the same for "npm start" and for the installed app
 app.setPath('userData', path.join(app.getPath('appData'), 'lol-manager'));
@@ -203,6 +204,89 @@ async function matchesJob(force) {
   } finally { matchesRunning = false; }
 }
 
+// ---------- match history kept on disk (Champions page) ----------
+// Runs quietly in the background, one request at a time and slowly, so it never gets in the
+// way of the normal refresh. New games first, then older games up to a limit per account.
+let syncRunning = false, syncStats = { done: 0, total: 0, running: false };
+const SYNC_GAP = () => (db.settings.mode === 'server' ? 3000 : 1600);
+const BACKFILL_MAX = () => (db.settings.mode === 'server' ? 150 : 1000);
+async function syncAccount(a) {
+  const puuid = a.cache && a.cache.puuid;
+  if (!puuid) return 0;
+  const base = `https://${MATCH_CLUSTER(a.region)}.api.riotgames.com/lol/match/v5/matches/`;
+  const st = store.accState(a.id);
+  const mode = db.settings.matchStore === 'compact' ? 'compact' : 'full';
+  let added = 0;
+  const take = async (ids) => {
+    for (const id of ids) {
+      if (locked() || refreshing) { await sleep(5000); }
+      if (store.has(id, a.id)) continue;
+      const m = await riot(base + id);
+      if (store.add(m, a.id, puuid, mode)) { added++; syncStats.done++; }
+      await sleep(SYNC_GAP());
+    }
+    // how far back this account has been checked (also counts ARAM and other skipped games)
+    for (const id of ids) { const t = store.timeOf(id, a.id); if (t && (!st.cursor || t < st.cursor)) st.cursor = t; }
+  };
+  // 1) new games since the newest saved one
+  const since = st.newest ? `&startTime=${Math.floor(st.newest / 1000) + 1}` : '';
+  for (let start = 0; start < 1000; start += 100) {
+    const ids = await riot(`${base}by-puuid/${puuid}/ids?count=100&start=${start}${since}`);
+    await take(ids);
+    if (ids.length < 100) break;
+    if (!st.newest) break; // first run: the backfill below continues from here
+  }
+  // 2) older games, until Riot has no more or the limit is reached
+  while (!st.backDone && !locked()) {
+    const have = store.list().filter(g => g.acc === a.id).length;
+    if (have >= BACKFILL_MAX()) { st.backDone = true; break; }
+    const end = st.cursor ? `&endTime=${Math.floor(st.cursor / 1000) - 1}` : '';
+    const ids = await riot(`${base}by-puuid/${puuid}/ids?count=100&start=0${end}`);
+    if (!ids.length) { st.backDone = true; break; }
+    const before = st.cursor;
+    await take(ids);
+    if (st.cursor === before) { st.backDone = true; } // nothing older could be read
+    store.touch();
+  }
+  return added;
+}
+async function syncJob() {
+  if (syncRunning || locked() || !db.settings.welcomeDone) return;
+  syncRunning = true; syncStats = { done: 0, running: true };
+  send('matches', { running: true });
+  try {
+    for (const a of [...db.accounts].sort((x, y) => (y.lastUsed || 0) - (x.lastUsed || 0))) {
+      if (locked()) break;
+      try { if (await syncAccount(a)) send('matches', { running: true, done: syncStats.done }); }
+      catch (e) { if (['offline', 'service', 'key', 'invite'].includes(e.kind)) break; }
+    }
+  } finally {
+    syncRunning = false; syncStats.running = false;
+    store.flush();
+    send('matches', { running: false, done: syncStats.done });
+  }
+}
+ipcMain.handle('matches', () => ({ games: locked() ? [] : store.list(), reviews: locked() ? {} : store.reviews(), syncing: syncRunning, ddVer }));
+ipcMain.handle('ddVersion', async () => { try { return await ddragonVersion(); } catch { return (await assets.getVersion()) || null; } }); // offline: the patch saved on disk
+ipcMain.handle('review', (_, k, r) => { if (locked()) return; store.setReview(k, r); });
+ipcMain.handle('matchTimeline', async (_, matchId, accId) => {
+  const g = store.get(matchId, accId);
+  if (!g) return null;
+  if (g.tl) return g.tl;
+  const a = db.accounts.find(x => x.id === accId);
+  if (!a) return null;
+  try { return store.addTimeline(matchId, accId, await riot(`https://${MATCH_CLUSTER(a.region)}.api.riotgames.com/lol/match/v5/matches/${matchId}/timeline`)); }
+  catch { return null; }
+});
+ipcMain.handle('matchStorage', () => ({ bytes: store.size(), games: store.list().length, mode: db.settings.matchStore === 'compact' ? 'compact' : 'full' }));
+ipcMain.handle('setMatchStore', (_, m) => {
+  db.settings.matchStore = m === 'compact' ? 'compact' : 'full';
+  if (m === 'compact') store.dropFull();
+  save();
+  return statusObj();
+});
+ipcMain.handle('champPool', (_, pool) => { db.settings.champPool = pool; save(); return pool; });
+
 const fmt = e => (e ? { tier: e.tier, rank: e.rank, lp: e.leaguePoints, w: e.wins, l: e.losses } : null);
 let ddVer = null, ddAt = 0;
 async function ddragonVersion() {
@@ -307,6 +391,8 @@ const statusObj = () => {
   const out = { vault: !!s.vault, unlocked: !locked(), primaryId: s.primaryId || null, miniDocked: !!s.miniDocked, riotFound: !!riotRect, hello: !!s.helloKey, platform: process.platform, hasKey: s.mode === 'server' ? !!s.inviteCode : !!s.apiKey, mode: s.mode, hasOwnKey: !!s.apiKey, inviteHint: s.inviteCode ? s.inviteCode.slice(0, 3) + '••••' + s.inviteCode.slice(-2) : '', keyHint: s.apiKey ? s.apiKey.slice(0, 6) + '••••' + s.apiKey.slice(-4) : '', welcomeDone: !!s.welcomeDone, version: APP_VERSION, activeId: db.activeId };
   for (const k of SETTABLE) out[k] = s[k];
   out.showWhatsNew = !!s.welcomeDone && s.lastSeenVersion !== APP_VERSION;
+  out.champPool = s.champPool || null;
+  out.matchStore = s.matchStore === 'compact' ? 'compact' : 'full';
   return out;
 };
 
@@ -908,6 +994,7 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     assets.init();
     load();
+    store.init(app.getPath('userData'));
     autoBackup();
     nativeTheme.themeSource = db.settings.theme === 'system' ? 'system' : db.settings.theme;
     win = new BrowserWindow({
@@ -934,9 +1021,12 @@ if (!app.requestSingleInstanceLock()) {
     setupUpdates();
     // new League patch: download the new icons quietly in the background
     setTimeout(() => assets.syncPatch().catch(() => {}), 5000);
+    // match history for the Champions page: shortly after start, then every 15 minutes
+    setTimeout(syncJob, 20000);
+    setInterval(syncJob, 15 * 60e3);
   });
   app.on('before-quit', () => { quitting = true; });
   app.on('before-quit', () => { if (!locked() && db.accounts.length) { db.seenRanks = soloNow(); try { save(); } catch {} } });
-  app.on('will-quit', () => { globalShortcut.unregisterAll(); if (watcher) watcher.kill(); });
+  app.on('will-quit', () => { try { store.flush(); } catch {} globalShortcut.unregisterAll(); if (watcher) watcher.kill(); });
   app.on('window-all-closed', () => app.quit());
 }
