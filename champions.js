@@ -66,6 +66,14 @@ const meOf = (g) => g.players[g.me];
 const oppOf = (g) => (g.opp >= 0 ? g.players[g.opp] : null);
 const opp2Of = (g) => (g.opp2 >= 0 ? g.players[g.opp2] : null);
 const rkey = (g) => g.id + ':' + g.acc;
+// LP for one ranked game: known when exactly one game of that queue happened between two rank refreshes
+function gameLp(g) {
+  const q = g.queue === 'Ranked Solo' ? 'solo' : g.queue === 'Ranked Flex' ? 'flex' : null;
+  if (!q) return null;
+  const a = S.accounts.find((x) => x.id === g.acc);
+  const ev = a && (a.lpEvents || []).find((e) => e.q === q && e.n === 1 && g.end > e.t0 && g.end <= e.t1);
+  return ev ? ev.diff : null;
+}
 const review = (g) => CH.reviews[rkey(g)] || { tags: [], note: '' };
 const needsReview = (g) => { const r = review(g); return !meOf(g).win && !g.remake && /^Ranked/.test(g.queue) && !r.tags.length && !r.note; };
 const kdaOf = (p) => ((p.k + p.a) / Math.max(1, p.d));
@@ -141,7 +149,8 @@ function chHero(c) {
   const isMain = S.status.champPool && S.status.champPool.main === c.id;
   const l20 = c.games.slice(0, 20), w20 = l20.filter((g) => meOf(g).win).length;
   const big = (v, l, col) => `<div class="ch-big"><span class="ch-cap">${l}</span><b style="${col ? 'color:' + col : ''}">${v}</b></div>`;
-  const lp = lp7();
+  const since = Date.now() - 7 * 86400e3, known = c.games.filter((g) => g.end > since).map(gameLp).filter((x) => x != null);
+  const lp = known.length ? known.reduce((s, x) => s + x, 0) : lp7();
   const a = CHS.anim ? 'anim' : '';
   const prevBg = CHS.prev ? `<div class="ch-bg" style="background-image:url('${DDA}/cdn/img/champion/splash/${CHS.prev}_0.jpg')"></div>` : '';
   return `<section class="ch-hero">${prevBg}<div class="ch-bg now ${a}" style="background-image:url('${DDA}/cdn/img/champion/splash/${c.id}_0.jpg')"></div><div class="ch-heroin">
@@ -210,14 +219,14 @@ function chGamesTab(c) {
   const top = Object.entries(tc).sort((x, y) => y[1] - x[1])[0];
   const stat = (v, l, col) => `<div class="ch-stat"><span class="ch-cap">${l}</span><b style="${col ? 'color:' + col : ''}">${v}</b></div>`;
   const pills = [['all', 'All'], ['wins', 'Wins'], ['losses', 'Losses'], ['review', 'Needs review']].map(([v, l]) => `<button type="button" class="ch-pill" data-chact="f" data-v="${v}" aria-pressed="${CHS.f === v}">${l}${v === 'review' && needs ? `<span class="ch-count">${needs}</span>` : ''}</button>`).join('');
-  return `<div class="card-box ch-sumbox">${stat(`${a.w}W ${a.l}L`, `${a.n} games`)}${stat(a.wr + ' %', 'Win rate', wrCol(a.wr))}${stat(a.kda, 'KDA')}${stat(a.csm, 'CS / min')}
+  return `<div class="card-box ch-sumbox">${stat(`${a.w}W ${a.l}L`, `${a.n} games`)}${stat(a.wr + ' %', 'Win rate', wrCol(a.wr))}${stat(a.kda, 'KDA')}${stat(a.csm, 'CS / min')}${(() => { const l = byQ.map(gameLp).filter((x) => x != null); const t = l.reduce((s, x) => s + x, 0); return l.length ? stat((t >= 0 ? '+' : '−') + Math.abs(t), 'LP', t >= 0 ? 'var(--win)' : 'var(--loss)') : ''; })()}
       <div class="ch-sumr"><span class="ch-cap">Most common mistake</span>${top ? `<span class="ch-tag">${esc(top[0])} · ${top[1]}×</span>` : '<span class="muted ch-small">No reviews yet</span>'}</div></div>
     <div class="ch-filters"><div class="ch-pills">${pills}</div><div class="seg" role="group" aria-label="Queue">${CH_QUEUES.map(([v, l]) => `<button type="button" data-chact="q" data-v="${v}" aria-pressed="${CHS.q === v}">${l}</button>`).join('')}</div></div>
     <div class="card-box ch-glist">${list.slice(0, CHS.show).map(chRow).join('') || '<div class="ch-small muted" style="padding:24px">No games here.</div>'}</div>
     ${list.length > CHS.show ? `<button class="btn" type="button" data-chact="more" style="align-self:center">Show more games (${list.length - CHS.show})</button>` : ''}`;
 }
 function chRow(g) {
-  const p = meOf(g), o = oppOf(g), o2 = opp2Of(g), open = CHS.open === rkey(g), r = review(g);
+  const p = meOf(g), o = oppOf(g), o2 = opp2Of(g), open = CHS.open === rkey(g), r = review(g), lpv = gameLp(g);
   const accName = (S.accounts.find((x) => x.id === g.acc) || {}).riotId || '';
   const rev = r.tags.length ? `<span class="ch-tag">${esc(r.tags[0])}</span>${r.tags.length > 1 ? `<span class="muted ch-small">+${r.tags.length - 1}</span>` : ''}` : needsReview(g) ? '<span class="ch-needs"><i></i>Needs review</span>' : r.note ? '<span class="muted ch-small">Note</span>' : '';
   return `<div class="ch-grow ${open ? 'open' : ''}">
@@ -229,6 +238,7 @@ function chRow(g) {
       <div class="ch-gk"><b>${p.k} / <span class="l">${p.d}</span> / ${p.a}</b><span>${kdaOf(p).toFixed(1)} KDA</span></div>
       <div class="ch-gk"><b>${p.cs}</b><span>${(p.cs / (g.dur / 60)).toFixed(1)} CS/min</span></div>
       <div class="ch-gitems">${p.items.map((id) => itemImg(id, 28)).join('')}${p.rb ? `<span class="ch-rb" title="Role quest boots slot">${itemImg(p.rb, 28)}</span>` : ''}</div>
+      <b class="ch-glp ${lpv == null ? '' : lpv >= 0 ? 'w' : 'l'}" title="${lpv == null ? (g.queue === 'Normal' ? 'Normal game' : 'LP is known for games played while Alts was running') : 'LP for this game'}">${lpv == null ? '—' : (lpv >= 0 ? '+' : '−') + Math.abs(lpv) + ' LP'}</b>
       <div class="ch-grev">${rev}</div>
       <span class="ch-chev">${chevR}</span>
     </div>${open ? chDetail(g) : ''}</div>`;

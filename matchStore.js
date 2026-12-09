@@ -110,15 +110,29 @@ function addTimeline(matchId, accId, tl) {
   const pid = (i) => String(i + 1);
   const me10 = at(10, pid(g.me)), me15 = at(15, pid(g.me));
   const op10 = g.opp >= 0 ? at(10, pid(g.opp)) : null, op15 = g.opp >= 0 ? at(15, pid(g.opp)) : null;
+  // start items: what was bought in the first 90 seconds (undo and sell are taken into account, trinkets left out)
+  const myId = g.me + 1, start = [], skills = [];
+  for (const f of frames) for (const ev of f.events || []) {
+    if (ev.participantId !== myId) continue;
+    if (ev.timestamp <= 90000) {
+      if (ev.type === 'ITEM_PURCHASED') start.push(ev.itemId);
+      else if (ev.type === 'ITEM_UNDO' && ev.beforeId) { const i = start.lastIndexOf(ev.beforeId); if (i >= 0) start.splice(i, 1); }
+      else if (ev.type === 'ITEM_SOLD') { const i = start.lastIndexOf(ev.itemId); if (i >= 0) start.splice(i, 1); }
+    }
+    // skill order as letters, for example "QWEQQRQW..."
+    if (ev.type === 'SKILL_LEVEL_UP' && ev.levelUpType === 'NORMAL' && ev.skillSlot >= 1 && ev.skillSlot <= 4) skills.push('QWER'[ev.skillSlot - 1]);
+  }
   g.tl = {
     g10: me10 && op10 ? me10.gold - op10.gold : null, g15: me15 && op15 ? me15.gold - op15.gold : null,
     cs10: me10 ? me10.cs : null, cs15: me15 ? me15.cs : null,
+    start: start.filter((id) => ![3340, 3363, 3364, 3330].includes(id)), skills: skills.join('').slice(0, 18),
   };
   touch();
   return g.tl;
 }
 
 function timeOf(matchId, accId) { const g = idx.games[key(matchId, accId)]; return g ? g.start : (typeof idx.skip[matchId] === 'number' && idx.skip[matchId] > 1 ? idx.skip[matchId] : 0); }
+function markTried(matchId, accId) { const g = idx.games[key(matchId, accId)]; if (g) { g.tlTried = Date.now(); touch(); } }
 function list() { return Object.values(idx.games); }
 function get(matchId, accId) { return idx.games[key(matchId, accId)] || null; }
 function setReview(k, r) {
@@ -143,4 +157,4 @@ function dropFull() {
   try { for (const f of fs.readdirSync(path.join(dir, 'full'))) fs.unlinkSync(path.join(dir, 'full', f)); } catch {}
 }
 
-module.exports = { SR_QUEUES, init, flush, has, add, timeOf, addTimeline, list, get, accState, setReview, reviews, removeAccount, size, dropFull, touch };
+module.exports = { SR_QUEUES, init, flush, has, add, timeOf, markTried, addTimeline, list, get, accState, setReview, reviews, removeAccount, size, dropFull, touch };

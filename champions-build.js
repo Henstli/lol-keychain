@@ -37,7 +37,11 @@ function autoBuild(champ, games) {
   const ranked = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a]).map(Number);
   const core = ranked.slice(0, 3).sort((a, b) => pos[a] / cnt[a] - pos[b] / cnt[b]);
   const role = (most(games.map((g) => meOf(g).pos))[0]) || 'MIDDLE';
-  return { key, prim, ps, sec, ss, sh, spells: spells ? spells.split(',').map(Number) : [4, 14], start: startFor(champ, role), core, situ: ranked.slice(3, 7), skills: null };
+  // start items and skill order from the game timelines, when they are saved
+  const tls = games.map((g) => g.tl).filter((t) => t && t.start);
+  const start = tls.length ? (most(tls.map((t) => t.start.join(',')).filter(Boolean))[0] || '').split(',').filter(Boolean).map(Number) : [];
+  const sk = most(tls.map((t) => t.skills).filter((x) => x && x.length >= 16))[0] || null;
+  return { key, prim, ps, sec, ss, sh, spells: spells ? spells.split(',').map(Number) : [4, 14], start: start.length ? start : startFor(champ, role), core, situ: ranked.slice(3, 7), skills: sk ? (sk + DEF_SKILLS.slice(sk.length)).slice(0, 18) : null, autoStart: !!start.length, autoSkills: !!sk };
 }
 const treeOfKey = (key) => (CH.dd ? Object.values(CH.dd.tree).find((t) => t.slots[0].runes.some((r) => r.id === key)) : null);
 const sameRunes = (g, b) => { const r = meOf(g).runes; return r && r.ps[0] === b.key && (!b.sec || r.s === b.sec); };
@@ -191,7 +195,7 @@ function skillsBlock(c, b) {
   const grid = 'QWER'.split('').map((k) => `<div class="ch-skrow"><span class="ch-skk ${k === 'R' ? 'r' : ''}">${k}</span>${[...o].map((x, i) => `<span class="ch-sk ${x === k ? (k === 'R' ? 'r' : 'on') : ''} ${skEdit ? 'ed' : ''}" ${skEdit ? `data-chact="sk" data-v="${k}:${i}"` : ''}>${x === k ? i + 1 : ''}</span>`).join('')}</div>`).join('');
   const mo = maxOrder(o).map((k) => `<span class="ch-mo">${abil(k)}<b>${k}</b></span>`).join('<span class="muted">›</span>');
   const btn = skEdit ? '<button class="ch-custb" type="button" data-chact="skDone" style="color:var(--text)">Done</button>' : `<button class="ch-custb" type="button" data-chact="skEdit">${editIc}Customize</button>`;
-  return `<div class="ch-bbox ${skEdit ? 'editing' : ''}" style="gap:14px">${btn}<span class="ch-cap">Skill order</span>
+  return `<div class="ch-bbox ${skEdit ? 'editing' : ''}" style="gap:14px">${btn}<div class="ch-hrow"><span class="ch-cap">Skill order</span><span class="ch-src">${b.custom && b.skills ? 'Custom' : b.autoSkills ? 'From your games' : 'Default'}</span></div>
     <div class="ch-skwrap"><div class="ch-skgrid">${grid}</div><div class="ch-mos" title="The order you max your skills, worked out from the grid">${mo}</div></div>
     ${skEdit ? '<div class="ch-sechead" style="margin:0"><span class="muted ch-small">Click a square to level that skill at that level.</span><button class="ch-resetb" type="button" data-chact="skReset">Reset to default</button></div>' : ''}</div>`;
 }

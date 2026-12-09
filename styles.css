@@ -807,3 +807,4 @@ b.w { color: var(--win); } b.l, span.l { color: var(--loss); }
 .ch-hero { --text: #F2F3F5; --win: #5FE0A6; --loss: #F28B80; }
 .ch-mi.on, .ch-bitem.on { background: var(--active); }
 [data-theme="light"] .ch-pnav.r, [data-theme="light"] .ch-pnav.l { color: var(--text); }
+.ch-glp { width: 64px; flex: none; text-align: right; font-size: 14px; font-weight: 600; color: var(--muted); }

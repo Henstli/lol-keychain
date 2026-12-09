@@ -248,6 +248,16 @@ async function syncAccount(a) {
     if (st.cursor === before) { st.backDone = true; } // nothing older could be read
     store.touch();
   }
+  // 3) game timelines (start items, skill order, gold at 10 and 15) for the last 100 games of this account
+  const recent = store.list().filter(g => g.acc === a.id).sort((x, y) => y.start - x.start).slice(0, 100)
+    .filter(g => !g.tl && (!g.tlTried || Date.now() - g.tlTried > 7 * 86400e3));
+  for (const g of recent) {
+    if (locked()) break;
+    if (refreshing) await sleep(5000);
+    try { store.addTimeline(g.id, a.id, await riot(`${base}${g.id}/timeline`)); }
+    catch (e) { store.markTried(g.id, a.id); if (['offline', 'service', 'key', 'invite'].includes(e.kind)) throw e; }
+    await sleep(SYNC_GAP());
+  }
   return added;
 }
 async function syncJob() {
@@ -257,7 +267,7 @@ async function syncJob() {
   try {
     for (const a of [...db.accounts].sort((x, y) => (y.lastUsed || 0) - (x.lastUsed || 0))) {
       if (locked()) break;
-      try { if (await syncAccount(a)) send('matches', { running: true, done: syncStats.done }); }
+      try { await syncAccount(a); send('matches', { running: true, done: syncStats.done }); }
       catch (e) { if (['offline', 'service', 'key', 'invite'].includes(e.kind)) break; }
     }
   } finally {
@@ -384,7 +394,7 @@ const pub = (a) => {
     id: a.id, riotId: a.riotId, region: a.region, cache: a.cache || null,
     category: a.category || 'smurf', tags: a.tags || [], groups: a.groups || [],
     pinned: !!a.pinned, goal: a.goal || null, penalty: a.penalty || null, lastUsed: a.lastUsed || 0,
-    history: a.history || [], games: a.games || [], gamesByDay: a.gamesByDay || {}, matchesAt: a.matchesAt || 0, useCount: a.useCount || 0, priv,
+    history: a.history || [], lpEvents: a.lpEvents || [], games: a.games || [], gamesByDay: a.gamesByDay || {}, matchesAt: a.matchesAt || 0, useCount: a.useCount || 0, priv,
   };
 };
 // events go to the main window and the mini window
@@ -629,11 +639,24 @@ ipcMain.handle('lookup', async (_, riotId, region) => {
 });
 
 let refreshing = false;
-ipcMain.handle('refresh', async (_, id, maxAgeMs) => {
+ipcMain.handle('refresh', (_, id, maxAgeMs) => runRefresh(id, maxAgeMs));
+// LP won or lost between two refreshes, per queue, so the Champions page can show LP for each game
+const lad = (r) => { if (!r || !r.tier) return null; const t = ['IRON', 'BRONZE', 'SILVER', 'GOLD', 'PLATINUM', 'EMERALD', 'DIAMOND', 'MASTER', 'GRANDMASTER', 'CHALLENGER'].indexOf(r.tier); return t >= 7 ? 2800 + (r.lp || 0) : t * 400 + Math.max(0, ['IV', 'III', 'II', 'I'].indexOf(r.rank)) * 100 + (r.lp || 0); };
+function lpEvents(a, prev, info) {
+  if (!prev || !prev.updated) return;
+  for (const q of ['solo', 'flex']) {
+    const p = prev[q], n = info[q];
+    if (!p || !n) continue;
+    const games = (n.w + n.l) - (p.w + p.l);
+    if (games <= 0) continue;
+    a.lpEvents = [...(a.lpEvents || []), { q, t0: prev.updated, t1: Date.now(), n: games, diff: lad(n) - lad(p) }].slice(-400);
+  }
+}
+async function runRefresh(id, maxAgeMs, onlyIds) {
   if (refreshing || locked()) return { errors: [], kind: null, skipped: true };
   refreshing = true;
   const stale = x => !maxAgeMs || !x.cache || !x.cache.updated || Date.now() - x.cache.updated > maxAgeMs;
-  const list = db.accounts.filter(x => (!id || x.id === id) && stale(x));
+  const list = db.accounts.filter(x => (!id || x.id === id) && (!onlyIds || onlyIds.includes(x.id)) && stale(x));
   const errors = [];
   let kind = null;
   let done = 0, stop = false, next = 0;
@@ -644,6 +667,7 @@ ipcMain.handle('refresh', async (_, id, maxAgeMs) => {
       send('progress', { done, total: list.length, id: a.id });
       try {
         const info = await fetchInfo(a);
+        lpEvents(a, a.cache, info);
         a.cache = info;
         a.riotId = info.name + '#' + info.tag;
         // one solo-queue point per day for the rank chart, the last 90 days are kept
@@ -661,6 +685,7 @@ ipcMain.handle('refresh', async (_, id, maxAgeMs) => {
       }
       done++;
       send('progress', { done, total: list.length, id: a.id, account: pub(a) });
+      if (onlyIds) send('account', pub(a)); // refresh started by the app itself after a game
     }
   }
   try {
@@ -672,7 +697,7 @@ ipcMain.handle('refresh', async (_, id, maxAgeMs) => {
     send('progress', { done: list.length, total: list.length, finished: true });
   }
   return { errors, kind };
-});
+}
 
 // copying: marks the account as used and active, clipboard clears itself
 let clipTimer = null;
@@ -940,6 +965,31 @@ ipcMain.handle('miniFocus', () => { if (mini && !mini.isDestroyed()) { mini.setF
 ipcMain.handle('miniClose', () => { if (mini && !mini.isDestroyed()) mini.close(); });
 ipcMain.handle('openMain', () => showMain());
 
+// ---------- after each game: refresh ranks (LP for that game) and save the new game ----------
+// Checks every 20 s whether League of Legends (the game itself, not the client) is running.
+let gameWasOn = false, gameTimer = null;
+function gameRunning() {
+  return new Promise((res) => {
+    if (process.platform === 'win32') execFile('tasklist', ['/FI', 'IMAGENAME eq League of Legends.exe', '/NH', '/FO', 'CSV'], { windowsHide: true }, (err, out) => res(!err && /League of Legends\.exe/i.test(out || '')));
+    else if (process.platform === 'darwin') execFile('pgrep', ['-x', 'League of Legends'], (err, out) => res(!err && !!String(out || '').trim()));
+    else res(false);
+  });
+}
+async function gameCheck() {
+  const on = await gameRunning();
+  if (gameWasOn && !on) {
+    // Riot needs a little time to count the game; then the accounts used in the last 12 hours refresh
+    clearTimeout(gameTimer);
+    gameTimer = setTimeout(async () => {
+      if (locked()) return;
+      const recent = db.accounts.filter(a => a.id === db.activeId || Date.now() - (a.lastUsed || 0) < 12 * 3600e3).map(a => a.id);
+      await runRefresh(null, 0, recent.length ? recent : db.accounts.map(a => a.id)).catch(() => {});
+      setTimeout(syncJob, 60e3);
+    }, 90e3);
+  }
+  gameWasOn = on;
+}
+
 // ---------- automatic updates from GitHub Releases ----------
 let updater = null, updateReady = null;
 function setupUpdates() {
@@ -1028,6 +1078,7 @@ if (!app.requestSingleInstanceLock()) {
     // match history for the Champions page: shortly after start, then every 15 minutes
     setTimeout(syncJob, 20000);
     setInterval(syncJob, 15 * 60e3);
+    setInterval(gameCheck, 20e3);
   });
   app.on('before-quit', () => { quitting = true; });
   app.on('before-quit', () => { if (!locked() && db.accounts.length) { db.seenRanks = soloNow(); try { save(); } catch {} } });
