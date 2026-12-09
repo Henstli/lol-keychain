@@ -817,3 +817,5 @@ b.w { color: var(--win); } b.l, span.l { color: var(--loss); }
 .ch-syncbar.err { border-color: var(--danger-border); } .ch-syncbar.err > svg { color: var(--bad); }
 .ch-sk.bad { background: var(--loss) !important; color: #fff; }
 .ch-skerr { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--loss); font-weight: 500; }
+.ch-page { padding-bottom: 40px; }
+.ch-more { align-self: center; margin: 8px 0 4px; }

@@ -17,10 +17,11 @@ const CH_QUEUES = [['all', 'All queues'], ['Ranked Solo', 'Ranked Solo'], ['Rank
 const TAGS_BAD = ['died to gank', 'bad wave', 'tilt', 'late back', 'bad trade', 'missed CS', 'no vision', 'bad teamfight'];
 const TAGS_GOOD = ['won lane', 'good roams', 'good wave control', 'good vision', 'clean teamfights', 'stayed calm'];
 const POS = { TOP: 'Top', JUNGLE: 'Jungle', MIDDLE: 'Mid', BOTTOM: 'Bot', UTILITY: 'Support' };
+// Riot's icon file names are the other way round: flat Health (5011) uses the "Scaling" file and Health Scaling (5001) the "Plus" file
 const SHARD_ROWS = [
   [[5008, 'Adaptive Force', 'StatModsAdaptiveForceIcon'], [5005, 'Attack Speed', 'StatModsAttackSpeedIcon'], [5007, 'Ability Haste', 'StatModsCDRScalingIcon']],
-  [[5008, 'Adaptive Force', 'StatModsAdaptiveForceIcon'], [5010, 'Move Speed', 'StatModsMovementSpeedIcon'], [5001, 'Health Scaling', 'StatModsHealthScalingIcon']],
-  [[5011, 'Health', 'StatModsHealthPlusIcon'], [5013, 'Tenacity and Slow Resist', 'StatModsTenacityIcon'], [5001, 'Health Scaling', 'StatModsHealthScalingIcon']],
+  [[5008, 'Adaptive Force', 'StatModsAdaptiveForceIcon'], [5010, 'Move Speed', 'StatModsMovementSpeedIcon'], [5001, 'Health Scaling', 'StatModsHealthPlusIcon']],
+  [[5011, 'Health', 'StatModsHealthScalingIcon'], [5013, 'Tenacity and Slow Resist', 'StatModsTenacityIcon'], [5001, 'Health Scaling', 'StatModsHealthPlusIcon']],
 ];
 const TREE_COL = { 8000: '#C8AA6E', 8100: '#D44242', 8200: '#9FAAFC', 8300: '#49AAB9', 8400: '#A1D586' };
 const chevR = '<svg width="18" height="18" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg>';
@@ -235,7 +236,7 @@ function chGamesTab(c) {
       <div class="ch-sumr"><span class="ch-cap">Most common mistake</span>${top ? `<span class="ch-tag">${esc(top[0])} · ${top[1]}×</span>` : '<span class="muted ch-small">No reviews yet</span>'}</div></div>
     <div class="ch-filters"><div class="ch-pills">${pills}</div><div class="seg" role="group" aria-label="Queue">${CH_QUEUES.map(([v, l]) => `<button type="button" data-chact="q" data-v="${v}" aria-pressed="${CHS.q === v}">${l}</button>`).join('')}</div></div>
     <div class="card-box ch-glist">${list.slice(0, CHS.show).map(chRow).join('') || '<div class="ch-small muted" style="padding:24px">No games here.</div>'}</div>
-    ${list.length > CHS.show ? `<button class="btn" type="button" data-chact="more" style="align-self:center">Show more games (${list.length - CHS.show})</button>` : ''}`;
+    ${list.length > CHS.show ? `<button class="btn ch-more" type="button" data-chact="more">Show more games (${list.length - CHS.show})</button>` : ''}`;
 }
 function chRow(g) {
   const p = meOf(g), o = oppOf(g), o2 = opp2Of(g), open = CHS.open === rkey(g), r = review(g), lpv = gameLp(g);
